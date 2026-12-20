@@ -14,8 +14,9 @@ import {
   Users,
   type LucideIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
+import { AppDialog } from "@/components/shell/app-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -25,16 +26,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+import { DialogClose } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -228,8 +220,10 @@ function Block({ title, children }: { title: string; children: ReactNode }) {
 }
 
 export default function DesignPage() {
+  const [dialogOpen, setDialogOpen] = useState(false);
+
   return (
-    <main className="min-h-svh bg-background text-foreground">
+    <main className="flex-1 bg-background text-foreground">
       <div className="mx-auto max-w-5xl space-y-12 px-6 py-12">
         <header className="space-y-2">
           <h1 className="font-display text-4xl font-bold">Design system</h1>
@@ -350,7 +344,9 @@ export default function DesignPage() {
           <div className="space-y-4">
             <Block title="Button">
               <div className="flex flex-wrap items-center gap-3">
-                <Button className="rounded-md px-3">Primary</Button>
+                <Button className="rounded-md px-3 hover:bg-accent-hover">
+                  Primary
+                </Button>
                 <Button variant="secondary" className="rounded-md px-3">
                   Secondary
                 </Button>
@@ -426,13 +422,22 @@ export default function DesignPage() {
               <Block title="Tabs">
                 <Tabs defaultValue="lobby" className="max-w-sm">
                   <TabsList variant="line">
-                    <TabsTrigger value="lobby" className="px-3">
+                    <TabsTrigger
+                      value="lobby"
+                      className="px-3 text-muted-foreground"
+                    >
                       Lobby
                     </TabsTrigger>
-                    <TabsTrigger value="players" className="px-3">
+                    <TabsTrigger
+                      value="players"
+                      className="px-3 text-muted-foreground"
+                    >
                       Players
                     </TabsTrigger>
-                    <TabsTrigger value="settings" className="px-3">
+                    <TabsTrigger
+                      value="settings"
+                      className="px-3 text-muted-foreground"
+                    >
                       Settings
                     </TabsTrigger>
                   </TabsList>
@@ -470,33 +475,34 @@ export default function DesignPage() {
                   </ul>
                 </ScrollArea>
               </Block>
-              <Block title="Dialog">
-                <Dialog>
-                  <DialogTrigger asChild>
-                    <Button variant="outline" className="rounded-md px-3">
-                      Open dialog
-                    </Button>
-                  </DialogTrigger>
-                  <DialogContent className="shadow-paper ring-border">
-                    <DialogHeader>
-                      <DialogTitle>Leave the room?</DialogTitle>
-                      <DialogDescription>
-                        Your slot is held for 60 s. You can rejoin with the same
-                        room code.
-                      </DialogDescription>
-                    </DialogHeader>
-                    <DialogFooter>
+              <Block title="AppDialog">
+                <Button
+                  variant="outline"
+                  className="rounded-md px-3"
+                  onClick={() => setDialogOpen(true)}
+                >
+                  Open dialog
+                </Button>
+                <AppDialog
+                  open={dialogOpen}
+                  onOpenChange={setDialogOpen}
+                  title="Leave the room?"
+                  description="Your slot is held for 60 s. You can rejoin with the same room code."
+                  footer={
+                    <>
                       <DialogClose asChild>
                         <Button variant="outline" className="rounded-md px-3">
                           Stay
                         </Button>
                       </DialogClose>
                       <DialogClose asChild>
-                        <Button className="rounded-md px-3">Leave room</Button>
+                        <Button className="rounded-md px-3 hover:bg-accent-hover">
+                          Leave room
+                        </Button>
                       </DialogClose>
-                    </DialogFooter>
-                  </DialogContent>
-                </Dialog>
+                    </>
+                  }
+                />
               </Block>
             </div>
           </div>

@@ -125,8 +125,8 @@
   --text-muted: #6e6558;
   --border-default: #d8cfbd;
   --border-strong: #b9ae98;
-  --accent-primary: #d4432a;
-  --accent-hover: #b93720;
+  --accent-primary: #b33923;
+  --accent-hover: #99301e;
   --accent-contrast: #fff8f2;
   --state-success: #3f7d4e;
   --state-error: #b3261e;
@@ -185,5 +185,16 @@
   body {
     @apply bg-background text-foreground;
     line-height: 1.5;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

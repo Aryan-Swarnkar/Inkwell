@@ -5,6 +5,7 @@ import {
   Instrument_Sans,
 } from "next/font/google";
 
+import { Navbar } from "@/components/shell/navbar";
 import { cn } from "@/lib/utils";
 
 import "./globals.css";
@@ -39,7 +40,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         geistMono.variable
       )}
     >
-      <body>{children}</body>
+      <body className="flex min-h-svh flex-col bg-background">
+        <Navbar />
+        {children}
+      </body>
     </html>
   );
 }
