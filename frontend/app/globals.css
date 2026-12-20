@@ -1,0 +1,189 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/*
+ * Inkwell theme: a sketchbook on a table.
+ * Raw tokens live on :root (context/ui-context.md). shadcn/ui variables are
+ * mapped onto them further down. Light only: there is no .dark block.
+ */
+
+/*
+ * Tailwind's built-in dark: variant follows prefers-color-scheme, which would
+ * let generated shadcn components switch their dark:* classes on. Scope the
+ * variant to a .dark class that is never applied so those classes stay inert.
+ */
+@custom-variant dark (&:is(.dark *));
+
+@theme static {
+  /* Fonts: next/font variables are set on <html> in app/layout.tsx */
+  --font-display: var(--font-bricolage);
+  --font-sans: var(--font-instrument);
+  --font-mono: var(--font-geist-mono);
+  --font-heading: var(--font-display);
+
+  /* Radius scale: 6 / 10 / 14 px */
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-xl: 14px;
+}
+
+@theme inline {
+  /* Type scale: 12 / 14 / 16 / 20 body and UI at 1.5, 28 / 40 display at 1.15 */
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.5;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.5;
+  --text-base: 1rem;
+  --text-base--line-height: 1.5;
+  --text-xl: 1.25rem;
+  --text-xl--line-height: 1.5;
+  --text-2xl: 1.75rem;
+  --text-2xl--line-height: 1.15;
+  --text-4xl: 2.5rem;
+  --text-4xl--line-height: 1.15;
+
+  /* Generated dialog overlay dims with bg-black/10; bind black to ink */
+  --color-black: var(--text-primary);
+
+  /* shadcn/ui color tokens -> Inkwell tokens */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  /* Inkwell tokens as Tailwind utilities (bg-tabletop, text-ink, bg-ink-4, ...) */
+  --color-tabletop: var(--bg-base);
+  --color-paper: var(--bg-surface);
+  --color-raised: var(--bg-raised);
+  --color-ink: var(--text-primary);
+  --color-ink-muted: var(--text-muted);
+  --color-accent-primary: var(--accent-primary);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-contrast: var(--accent-contrast);
+  --color-success: var(--state-success);
+  --color-error: var(--state-error);
+  --color-warning: var(--state-warning);
+  --color-ink-1: var(--ink-1);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-ink-4: var(--ink-4);
+  --color-ink-5: var(--ink-5);
+  --color-ink-6: var(--ink-6);
+  --color-ink-7: var(--ink-7);
+  --color-ink-8: var(--ink-8);
+  --color-ink-9: var(--ink-9);
+  --color-ink-10: var(--ink-10);
+  --color-ink-11: var(--ink-11);
+  --color-ink-12: var(--ink-12);
+
+  /*
+   * Generated components use backdrop-blur-xs on the dialog overlay, but the
+   * design has no blur. Zeroing the token keeps ui/* untouched.
+   */
+  --blur-xs: 0px;
+}
+
+/*
+ * The single warm two-layer shadow. Feeding Tailwind's --tw-shadow slot lets
+ * it compose with ring-* borders instead of overwriting their box-shadow.
+ * A generated shadow-* class would rewrite the color-mix() and drop its
+ * low opacity.
+ */
+@utility shadow-paper {
+  --tw-shadow: var(--shadow-paper);
+  box-shadow:
+    var(--tw-inset-shadow),
+    var(--tw-inset-ring-shadow),
+    var(--tw-ring-offset-shadow),
+    var(--tw-ring-shadow),
+    var(--tw-shadow);
+}
+
+:root {
+  color-scheme: light;
+
+  /* Inkwell color tokens */
+  --bg-base: #ebe4d6;
+  --bg-surface: #faf7f0;
+  --bg-raised: #fffdf8;
+  --text-primary: #221e18;
+  --text-muted: #6e6558;
+  --border-default: #d8cfbd;
+  --border-strong: #b9ae98;
+  --accent-primary: #d4432a;
+  --accent-hover: #b93720;
+  --accent-contrast: #fff8f2;
+  --state-success: #3f7d4e;
+  --state-error: #b3261e;
+  --state-warning: #a8620f;
+  --ring: #d4432a;
+
+  /* Drawing palette: used only inside the canvas color picker */
+  --ink-1: #221e18;
+  --ink-2: #5c5449;
+  --ink-3: #ffffff;
+  --ink-4: #d4432a;
+  --ink-5: #de7a28;
+  --ink-6: #e3b02b;
+  --ink-7: #4c8c4a;
+  --ink-8: #2f8c86;
+  --ink-9: #356fa8;
+  --ink-10: #7a559c;
+  --ink-11: #c95e8e;
+  --ink-12: #8a5c3b;
+
+  /* shadcn/ui variables mapped onto the tokens above */
+  --background: var(--bg-base);
+  --foreground: var(--text-primary);
+  --card: var(--bg-surface);
+  --card-foreground: var(--text-primary);
+  --popover: var(--bg-raised);
+  --popover-foreground: var(--text-primary);
+  --primary: var(--accent-primary);
+  --primary-foreground: var(--accent-contrast);
+  --secondary: var(--bg-surface);
+  --secondary-foreground: var(--text-primary);
+  --muted: var(--bg-surface);
+  --muted-foreground: var(--text-muted);
+  --accent: var(--bg-surface);
+  --accent-foreground: var(--text-primary);
+  --destructive: var(--state-error);
+  --border: var(--border-default);
+  --input: var(--border-strong);
+  --radius: 10px;
+
+  /* Single warm shadow, low opacity of ink (used by the shadow-paper utility) */
+  --shadow-paper:
+    0 1px 2px color-mix(in srgb, var(--text-primary) 6%, transparent),
+    0 8px 24px color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  html {
+    @apply font-sans;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    line-height: 1.5;
+  }
+}

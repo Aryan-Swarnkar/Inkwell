@@ -4,24 +4,26 @@ Update this file after every meaningful implementation change.
 
 ## Current Phase
 
-- Not started. Planning complete; context files and build plan written.
+- Unit 01 (design-system) complete and verified. Awaiting user review and commit; no unit in progress.
 
 ## Current Goal
 
-- Write the feature specs in `context/specs/`, then start unit 01.
+- Review `/design` and commit unit 01 on `Development`. Start unit 02 (app-shell) when requested.
 
 ## Completed
 
 - Grill-me session: all major product and architecture decisions resolved (see Architecture Decisions).
 - Six context files, `AGENTS.md`, and `context/specs/00-build-plan.md` written.
+- Repo linked to `github.com/Aryan-Swarnkar/Inkwell`; `main` and `Development` branches created.
+- Unit 01 (design-system): Next.js 16.5.3 (TypeScript, ESLint, Tailwind v4, App Router, strict) in `frontend/`; shadcn/ui v4.24.1 (Radix, nova preset) with Button, Card, Dialog, Input, Tabs, Textarea, ScrollArea; Lucide; `cn()` (`clsx` + `tailwind-merge`); sketchbook tokens, ink palette, type scale, radii, `shadow-paper`, Bricolage Grotesque / Instrument Sans / Geist Mono in `globals.css` and `layout.tsx`; temporary `/design` preview; empty `frontend/public/3d/` and `context/design-refs/`.
 
 ## In Progress
 
-- None yet.
+- None.
 
 ## Next Up
 
-- Unit 01: design-system (spec to be written).
+- Unit 02: app-shell (spec to be written) — navbar, home page, nickname form, placeholder room route, shared `AppDialog`.
 
 ## Open Questions
 
@@ -29,6 +31,8 @@ Update this file after every meaningful implementation change.
 - Profanity filter: default is a maintained Python library plus our own extra word list. Confirm.
 - VPS reverse proxy: default is Caddy (automatic HTTPS). Confirm.
 - Project name: "Inkwell" is a working title.
+- Palette WCAG AA contrast: on paper, accent text is 4.23:1, accent-contrast on accent is 4.31:1, and warning is 4.44:1 — just under 4.5:1 for normal text. Keep the approved palette as-is or adjust before unit 02?
+- Fonts are provisional: Bricolage Grotesque, Instrument Sans and Geist Mono are wired. Confirm impressions on `/design` before swapping anything.
 
 ## Architecture Decisions
 
@@ -48,3 +52,9 @@ Update this file after every meaningful implementation change.
 
 - Methodology source: the Ghost AI six-file context system (JavaScript Mastery).
 - Specs are written one at a time using the grill-me skill, just before each unit is built.
+- Unit 01: generated `components/ui/*` import `cn` from the `cn` package and must not be edited; app code uses `cn()` from `frontend/lib/utils.ts`. See `context/ui-context.md` for radius, padding, ring, shadow and overlay overrides passed via `className`.
+- Unit 01: `next.config.ts` sets `agentRules: false` and `experimental.agentUpgrade: false` so `next dev` does not generate `frontend/AGENTS.md`.
+- Unit 01: `/design` is temporary and `frontend/public/3d/` is empty by design; later units add 3D assets without adding libraries in unit 01.
+- Unit 01 verification: `npm run lint` and `npm run build` pass; `/design` renders all tokens and components in headless Edge at 1440 px, including with `prefers-color-scheme: dark` emulated (theme stays light). A shadcn registry dry run reported all seven `components/ui/*` files identical to generated output.
+- Unit 01 fix: `shadow-paper` now sets Tailwind's `--tw-shadow` slot and uses the standard box-shadow stack, so DialogContent keeps its 1px `ring-border` alongside the warm shadow (previously the utility overwrote the ring).
+- Unit 01 fonts: reviewed on `/design` — Bricolage Grotesque gives headings character, Geist Mono is clear for codes and timers; Instrument Sans is calm but the most conventional of the three. No swap made; user confirmation still open.

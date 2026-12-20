@@ -37,7 +37,22 @@ All components must use these tokens. No hardcoded hex values.
 | Warning (timer low) | `--state-warning` | `#A8620F` |
 | Focus ring | `--ring` | `#D4432A` |
 
-Drawing palette (content colors, used only inside the canvas color picker, defined as `--ink-1` to `--ink-12`): black, graphite, white, red, orange, yellow, green, teal, blue, purple, pink, brown. These are the only saturated colors in the UI.
+Drawing palette (content colors, used only inside the canvas color picker, defined as `--ink-1` to `--ink-12`). These are the only saturated colors in the UI.
+
+| Token | Name | Value |
+| --- | --- | --- |
+| `--ink-1` | Black | `#221E18` |
+| `--ink-2` | Graphite | `#5C5449` |
+| `--ink-3` | White | `#FFFFFF` |
+| `--ink-4` | Red | `#D4432A` |
+| `--ink-5` | Orange | `#DE7A28` |
+| `--ink-6` | Yellow | `#E3B02B` |
+| `--ink-7` | Green | `#4C8C4A` |
+| `--ink-8` | Teal | `#2F8C86` |
+| `--ink-9` | Blue | `#356FA8` |
+| `--ink-10` | Purple | `#7A559C` |
+| `--ink-11` | Pink | `#C95E8E` |
+| `--ink-12` | Brown | `#8A5C3B` |
 
 shadcn tokens (`--background`, `--foreground`, `--card`, `--primary`, `--border`, `--ring`, etc.) are mapped to the tokens above in `globals.css`.
 
@@ -68,6 +83,14 @@ Sizes: 12 / 14 / 16 base / 20 / 28 / 40. Weight 400 body, 500 labels, 700 displa
 ## Component Library
 
 shadcn/ui on top of Tailwind. Components live in `components/ui/`. Use the CLI to add components, never write them from scratch, never edit them after generation. App-specific components wrap them.
+
+Notes from the installed shadcn CLI (v4, Radix base, `nova` preset), so later units expect them:
+
+- Generated `components/ui/*` files import `cn` from the `cn` package. App code uses `cn()` from `frontend/lib/utils.ts` (`clsx` + `tailwind-merge`).
+- Generated defaults differ from this file in places: Button uses `rounded-lg`, Card uses `rounded-xl`, and DialogContent's overlay includes `backdrop-blur-xs`. Never edit `components/ui/*`; pass radius classes via `className` from app code, and `--blur-xs` is set to `0px` in `globals.css` so overlays never blur. `--color-black` is mapped to `--text-primary`, so the overlay dims with ink.
+- Button and Input/Textarea default to `px-2.5` (10 px); pass `px-3` (and `gap-2` for icon buttons) via `className` in app code to stay on the 4 px grid. Card and DialogContent ring with `ring-foreground/10`; pass `ring-border` where the default border token is wanted (plus `shadow-paper` on DialogContent). Tabs' `default` variant adds `shadow-sm` (Tailwind's black-tinted default); use `variant="line"` or pass `shadow-none`.
+- `dark:` classes exist in generated components but are inert: `globals.css` has no `.dark` block and scopes the `dark` variant to a `.dark` class that is never applied, so the theme stays light even when the OS prefers dark.
+- The warm paper shadow is `--shadow-paper` plus the `shadow-paper` utility, defined in `globals.css`. The utility feeds Tailwind's `--tw-shadow` slot and box-shadow stack, so it composes with `ring-*` borders (e.g. `ring-border shadow-paper` on DialogContent) instead of overwriting them.
 
 ## Layout Patterns
 
