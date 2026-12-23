@@ -1,3 +1,4 @@
+import { ClerkProvider } from "@clerk/nextjs";
 import type { Metadata } from "next";
 import {
   Bricolage_Grotesque,
@@ -6,6 +7,7 @@ import {
 } from "next/font/google";
 
 import { Navbar } from "@/components/shell/navbar";
+import { clerkAppearance } from "@/lib/clerk-appearance";
 import { cn } from "@/lib/utils";
 
 import "./globals.css";
@@ -41,8 +43,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       )}
     >
       <body className="flex min-h-svh flex-col bg-background">
-        <Navbar />
-        {children}
+        <ClerkProvider appearance={clerkAppearance}>
+          <Navbar />
+          {children}
+        </ClerkProvider>
       </body>
     </html>
   );
