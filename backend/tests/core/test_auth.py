@@ -1,3 +1,6 @@
+import io
+import json
+import urllib.request
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -5,7 +8,7 @@ from typing import Any
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
-from jwt import PyJWKClientError
+from jwt import PyJWKClientError, PyJWKSetError
 from pydantic import SecretStr
 
 from app.core import auth
@@ -223,19 +226,54 @@ async def test_verify_clerk_token_rejects_malformed_token(
         await verify_clerk_token("not-a-jwt", settings=clerk_settings)
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        PyJWKClientError("jwks unavailable"),
+        PyJWKSetError("The JWK Set did not contain any keys"),
+        json.JSONDecodeError("Expecting value", "", 0),
+    ],
+)
 async def test_verify_clerk_token_rejects_jwks_failure(
     monkeypatch: pytest.MonkeyPatch,
     rsa_public_key: rsa.RSAPublicKey,
     token_factory: Callable[..., str],
     clerk_settings: Settings,
+    error: Exception,
 ) -> None:
-    failing_client = FakeJWKClient(
-        rsa_public_key, error=PyJWKClientError("jwks unavailable")
-    )
+    failing_client = FakeJWKClient(rsa_public_key, error=error)
     use_fake_jwk_client(monkeypatch, failing_client)
 
     with pytest.raises(InvalidClerkTokenError):
         await verify_clerk_token(token_factory(), settings=clerk_settings)
+
+
+class FakeOpener:
+    def __init__(self, body: bytes) -> None:
+        self._body = body
+
+    def open(self, _request: object, *, timeout: float) -> io.BytesIO:
+        del timeout
+        return io.BytesIO(self._body)
+
+
+@pytest.mark.parametrize("body", [b"not-json", b'{"keys": []}'])
+async def test_verify_clerk_token_rejects_malformed_jwks_response(
+    monkeypatch: pytest.MonkeyPatch,
+    token_factory: Callable[..., str],
+    clerk_settings: Settings,
+    body: bytes,
+) -> None:
+    def fake_build_opener(*_args: object, **_kwargs: object) -> FakeOpener:
+        return FakeOpener(body)
+
+    monkeypatch.setattr(urllib.request, "build_opener", fake_build_opener)
+    auth._get_jwk_client.cache_clear()
+    try:
+        with pytest.raises(InvalidClerkTokenError):
+            await verify_clerk_token(token_factory(), settings=clerk_settings)
+    finally:
+        auth._get_jwk_client.cache_clear()
 
 
 def test_jwk_client_is_cached_per_url() -> None:
@@ -249,6 +287,17 @@ def test_jwk_client_is_cached_per_url() -> None:
 
     assert first is second
     assert first is not other
+
+
+def test_jwk_client_uses_timed_jwk_set_cache_without_key_cache() -> None:
+    auth._get_jwk_client.cache_clear()
+    try:
+        client = auth._get_jwk_client("https://keys.example.test/jwks.json")
+        assert client.jwk_set_cache is not None
+        assert client.jwk_set_cache.lifespan == 300
+        assert getattr(client.get_signing_key, "cache_info", None) is None
+    finally:
+        auth._get_jwk_client.cache_clear()
 
 
 @pytest.mark.parametrize(

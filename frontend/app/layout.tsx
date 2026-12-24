@@ -7,6 +7,7 @@ import {
 } from "next/font/google";
 
 import { Navbar } from "@/components/shell/navbar";
+import { SessionSignOutSync } from "@/components/shell/session-sign-out-sync";
 import { clerkAppearance } from "@/lib/clerk-appearance";
 import { cn } from "@/lib/utils";
 
@@ -44,6 +45,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body className="flex min-h-svh flex-col bg-background">
         <ClerkProvider appearance={clerkAppearance}>
+          <SessionSignOutSync />
           <Navbar />
           {children}
         </ClerkProvider>

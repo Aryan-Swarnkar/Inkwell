@@ -6,7 +6,11 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { pickRandomNickname } from "@/lib/nicknames";
-import { ensureSession, SessionRequestError } from "@/lib/session";
+import {
+  ensureSession,
+  SessionRequestError,
+  SessionSupersededError,
+} from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { validateNickname } from "@/lib/validation";
 
@@ -53,17 +57,12 @@ export function NicknameForm() {
     clearSessionFeedback();
 
     try {
-      let token: string | null = null;
-      try {
-        token = await getToken();
-      } catch {
-        // Guests can still play when Clerk cannot provide a token.
-        token = null;
-      }
-
-      const session = await ensureSession(nickname, token);
+      const session = await ensureSession(nickname, getToken);
       setSavedNickname(session.nickname);
     } catch (error) {
+      if (error instanceof SessionSupersededError) {
+        return;
+      }
       setSubmitError(
         error instanceof SessionRequestError
           ? error.message

@@ -16,7 +16,7 @@ SID = "5f0c6f4e-6d0a-4a57-9a1f-6a3d1c2b4e5f"
 
 
 def test_create_and_decode_round_trip() -> None:
-    now = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+    now = datetime.now(UTC).replace(microsecond=0)
     token = create_session_token(
         sid=SID,
         nickname="Pencil Pete",

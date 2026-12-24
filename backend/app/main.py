@@ -1,3 +1,5 @@
+from collections.abc import Mapping
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -22,9 +24,19 @@ HTTP_ERROR_CODES = {
 }
 
 
-def _error_response(*, status_code: int, code: str, message: str) -> JSONResponse:
+def _error_response(
+    *,
+    status_code: int,
+    code: str,
+    message: str,
+    headers: Mapping[str, str] | None = None,
+) -> JSONResponse:
     body = ErrorResponse(error=ErrorDetail(code=code, message=message))
-    return JSONResponse(status_code=status_code, content=body.model_dump())
+    return JSONResponse(
+        status_code=status_code,
+        content=body.model_dump(),
+        headers=headers,
+    )
 
 
 async def _handle_app_error(_request: Request, exc: Exception) -> JSONResponse:
@@ -54,6 +66,7 @@ async def _handle_http_exception(_request: Request, exc: Exception) -> JSONRespo
         status_code=exc.status_code,
         code=code,
         message=message,
+        headers=exc.headers,
     )
 
 

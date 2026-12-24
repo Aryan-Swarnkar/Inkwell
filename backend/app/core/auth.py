@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -6,7 +7,7 @@ from functools import lru_cache
 
 import jwt
 from fastapi import Request
-from jwt import PyJWKClient, PyJWKClientError
+from jwt import PyJWKClient, PyJWKClientError, PyJWKSetError
 
 from app.core.config import Settings, get_settings
 from app.core.errors import (
@@ -30,8 +31,9 @@ class Identity:
 
 @lru_cache(maxsize=8)
 def _get_jwk_client(jwks_url: str) -> PyJWKClient:
-    # PyJWKClient caches fetched signing keys; keep one client per JWKS URL.
-    return PyJWKClient(jwks_url, cache_keys=True, lifespan=300)
+    # Cache the JWK Set for five minutes, not individual keys forever, so key
+    # rotations are picked up when the JWK Set cache expires.
+    return PyJWKClient(jwks_url, cache_keys=False, lifespan=300)
 
 
 def identity_from_cookies(
@@ -110,5 +112,11 @@ async def verify_clerk_token(token: str, *, settings: Settings | None = None) ->
             issuer=resolved.clerk_issuer,
             jwks_url=resolved.clerk_jwks_url,
         )
-    except (jwt.InvalidTokenError, PyJWKClientError, InvalidClerkTokenError) as exc:
+    except (
+        jwt.InvalidTokenError,
+        PyJWKClientError,
+        PyJWKSetError,
+        json.JSONDecodeError,
+        InvalidClerkTokenError,
+    ) as exc:
         raise InvalidClerkTokenError("Clerk token could not be verified.") from exc

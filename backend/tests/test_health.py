@@ -23,3 +23,13 @@ def test_unknown_route_uses_standard_error_shape(client: TestClient) -> None:
     body = response.json()
     assert body["error"]["code"] == "not_found"
     assert isinstance(body["error"]["message"], str)
+
+
+def test_method_not_allowed_preserves_allow_header(client: TestClient) -> None:
+    response = client.post("/api/health")
+
+    assert response.status_code == 405
+    body = response.json()
+    assert body["error"]["code"] == "method_not_allowed"
+    assert isinstance(body["error"]["message"], str)
+    assert "GET" in response.headers["allow"]
