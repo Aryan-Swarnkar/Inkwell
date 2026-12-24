@@ -1,3 +1,7 @@
+import { Show, UserButton } from "@clerk/nextjs";
+import Link from "next/link";
+import { Suspense } from "react";
+
 import { Button } from "@/components/ui/button";
 
 export function Navbar() {
@@ -7,14 +11,16 @@ export function Navbar() {
         <span className="font-display text-xl font-bold text-foreground">
           Inkwell
         </span>
-        <Button
-          type="button"
-          variant="outline"
-          disabled
-          className="rounded-md px-3"
-        >
-          Sign in
-        </Button>
+        <Suspense fallback={null}>
+          <Show when="signed-out">
+            <Button asChild variant="outline" className="rounded-md px-3">
+              <Link href="/sign-in">Sign in</Link>
+            </Button>
+          </Show>
+          <Show when="signed-in">
+            <UserButton />
+          </Show>
+        </Suspense>
       </div>
     </header>
   );
