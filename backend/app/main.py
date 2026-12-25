@@ -1,23 +1,21 @@
 import logging
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
-from typing import Annotated
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.session import router as session_router
 from app.core.config import Settings, get_settings
 from app.core.db import (
+    check_database,
     create_db_engine,
     create_session_factory,
-    get_db,
-    ping_database,
 )
 from app.core.errors import AppError, DatabaseUnavailableError
 from app.schemas.common import (
@@ -120,12 +118,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(ws_router)
 
     @app.get("/api/health", response_model=HealthResponse, tags=["health"])
-    async def health(
-        session: Annotated[AsyncSession, Depends(get_db)],
-    ) -> HealthResponse:
+    async def health(request: Request) -> HealthResponse:
+        current_settings: Settings = request.app.state.settings
+        session_factory: async_sessionmaker[AsyncSession] = (
+            request.app.state.session_factory
+        )
         try:
-            await ping_database(session)
-        except (SQLAlchemyError, OSError) as exc:
+            await check_database(
+                session_factory,
+                command_timeout=current_settings.db_command_timeout_seconds,
+                health_timeout=current_settings.health_check_timeout_seconds,
+            )
+        except (SQLAlchemyError, OSError, TimeoutError) as exc:
             logger.warning("Health check failed: database unavailable.")
             raise DatabaseUnavailableError() from exc
         return HealthResponse(data=HealthData(status="ok", db="ok"))

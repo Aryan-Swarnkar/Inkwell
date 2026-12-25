@@ -20,7 +20,11 @@ from app.core.auth import (
 )
 from app.core.config import Settings
 from app.core.errors import InvalidClerkTokenError
-from app.core.session import SESSION_COOKIE_NAME, create_session_token
+from app.core.session import (
+    SESSION_COOKIE_NAME,
+    create_session_token,
+    decode_session_token,
+)
 from tests.conftest import (
     TEST_CLERK_ISSUER,
     TEST_CLERK_JWKS_URL,
@@ -330,8 +334,14 @@ def test_identity_from_cookies_decodes_valid_session() -> None:
     identity = identity_from_cookies(
         {SESSION_COOKIE_NAME: token}, secret=TEST_SESSION_SECRET
     )
+    claims = decode_session_token(token, secret=TEST_SESSION_SECRET)
 
-    assert identity == Identity(sid=SID, nickname="Pencil Pete", account_id="user_123")
+    assert identity == Identity(
+        sid=SID,
+        nickname="Pencil Pete",
+        account_id="user_123",
+        expires_at=claims.exp,
+    )
 
 
 def test_identity_from_cookies_returns_none_for_missing_or_invalid_cookie() -> None:

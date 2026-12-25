@@ -68,7 +68,7 @@ _CLIENT_MESSAGE_ADAPTER: TypeAdapter[ClientMessage] = TypeAdapter(ClientMessage)
 def parse_client_message(raw: str) -> ClientMessage:
     try:
         decoded: object = json.loads(raw)
-    except json.JSONDecodeError as exc:
+    except (ValueError, RecursionError) as exc:
         raise InvalidMessageError("Message is not valid JSON.") from exc
 
     if not isinstance(decoded, dict):

@@ -46,6 +46,12 @@ async def _safe_close(websocket: WebSocket, code: int) -> None:
         await websocket.close(code=code)
 
 
+async def _accept_and_close(websocket: WebSocket, code: int) -> None:
+    with suppress(WebSocketDisconnect, WebSocketDisconnected, RuntimeError):
+        await websocket.accept()
+    await _safe_close(websocket, code)
+
+
 async def _send_error(websocket: WebSocket, code: str, message: str) -> bool:
     try:
         await websocket.send_text(
@@ -66,6 +72,8 @@ async def room_socket(websocket: WebSocket, code: str) -> None:
 
     origin = websocket.headers.get("origin")
     if origin is None or origin not in settings.allowed_origins_list:
+        # Closing before accept rejects the HTTP handshake; no WebSocket close
+        # code is delivered to the client for this origin denial.
         await _safe_close(websocket, WS_CLOSE_POLICY_VIOLATION)
         return
 
@@ -74,138 +82,150 @@ async def room_socket(websocket: WebSocket, code: str) -> None:
         secret=settings.session_secret.get_secret_value(),
     )
     if identity is None:
-        await _safe_close(websocket, WS_CLOSE_UNAUTHORIZED)
+        # Application rejections accept first so clients receive the close code,
+        # and happen before manager.connect() so rejected sockets are untracked.
+        await _accept_and_close(websocket, WS_CLOSE_UNAUTHORIZED)
         return
 
     if await store.get(code) is None:
-        await _safe_close(websocket, WS_CLOSE_ROOM_NOT_FOUND)
+        await _accept_and_close(websocket, WS_CLOSE_ROOM_NOT_FOUND)
         return
 
     await websocket.accept()
-    await manager.connect(code, identity.sid, websocket)
-
-    ctx = HandlerContext(
-        identity=identity,
-        room=code,
-        store=store,
-        manager=manager,
-        websocket=websocket,
-    )
-    last_activity = time.monotonic()
-    strikes: deque[float] = deque()
-    ping_frame = encode_server_message(PingMessage(payload=EmptyPayload()))
-
-    async def record_strike(error_code: str, error_message: str) -> bool:
-        now = time.monotonic()
-        while strikes and now - strikes[0] >= STRIKE_WINDOW_SECONDS:
-            strikes.popleft()
-        strikes.append(now)
-
-        delivered = await _send_error(websocket, error_code, error_message)
-        if len(strikes) >= MAX_STRIKES:
-            await _safe_close(websocket, WS_CLOSE_TOO_MANY_STRIKES)
-            return True
-        return not delivered
-
-    async def receive_loop() -> None:
-        nonlocal last_activity
-        while True:
-            raw = await websocket.receive()
-            if raw["type"] == "websocket.disconnect":
-                return
-
-            last_activity = time.monotonic()
-            text = raw.get("text")
-            data = raw.get("bytes")
-
-            if isinstance(text, str):
-                if len(text.encode("utf-8")) > MAX_FRAME_BYTES:
-                    await _safe_close(websocket, WS_CLOSE_MESSAGE_TOO_BIG)
-                    return
-                frame_text: str | None = text
-            elif isinstance(data, (bytes, bytearray)):
-                if len(data) > MAX_FRAME_BYTES:
-                    await _safe_close(websocket, WS_CLOSE_MESSAGE_TOO_BIG)
-                    return
-                frame_text = None
-            else:
-                frame_text = None
-
-            if frame_text is None:
-                if await record_strike(
-                    "invalid_message", "Messages must be JSON text frames."
-                ):
-                    return
-                continue
-
-            try:
-                message = parse_client_message(frame_text)
-            except UnknownMessageTypeError:
-                if await record_strike("unknown_message", "Unknown message type."):
-                    return
-                continue
-            except InvalidMessageError:
-                if await record_strike("invalid_message", "Message is malformed."):
-                    return
-                continue
-
-            await dispatch(ctx, message)
-
-    async def heartbeat_loop() -> None:
-        nonlocal last_activity
-        next_ping = time.monotonic() + settings.ws_ping_interval_seconds
-        while True:
-            deadline = last_activity + settings.ws_idle_timeout_seconds
-            wake_at = min(next_ping, deadline)
-            await asyncio.sleep(max(0.0, wake_at - time.monotonic()))
-
-            now = time.monotonic()
-            if now - last_activity >= settings.ws_idle_timeout_seconds:
-                await _safe_close(websocket, WS_CLOSE_IDLE_TIMEOUT)
-                return
-            if now >= next_ping:
-                try:
-                    await websocket.send_text(ping_frame)
-                except (WebSocketDisconnect, WebSocketDisconnected, RuntimeError):
-                    return
-                next_ping = now + settings.ws_ping_interval_seconds
-
-    heartbeat_task = asyncio.create_task(heartbeat_loop())
-    receive_task = asyncio.create_task(receive_loop())
+    heartbeat_task: asyncio.Task[None] | None = None
+    receive_task: asyncio.Task[None] | None = None
     try:
-        done, pending = await asyncio.wait(
-            {heartbeat_task, receive_task},
-            return_when=asyncio.FIRST_COMPLETED,
+        await manager.connect(code, identity.sid, websocket)
+        ctx = HandlerContext(
+            identity=identity,
+            room=code,
+            store=store,
+            manager=manager,
+            websocket=websocket,
         )
-        for task in pending:
-            task.cancel()
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
-        for task in done:
-            if task.cancelled():
-                continue
-            exc = task.exception()
-            if exc is not None and not isinstance(
-                exc, (WebSocketDisconnect, WebSocketDisconnected)
-            ):
-                logger.warning(
-                    "WebSocket loop failed for room=%s sid=%s.",
-                    code,
-                    identity.sid,
-                    exc_info=exc,
-                )
-    except asyncio.CancelledError:
-        # Client shutdown can cancel this task during teardown; the finally
-        # block still runs disconnect cleanup and the task ends normally.
-        pass
+        session_deadline = time.monotonic() + max(
+            0.0,
+            identity.expires_at.timestamp() - time.time(),
+        )
+        last_activity = time.monotonic()
+        strikes: deque[float] = deque()
+        ping_frame = encode_server_message(PingMessage(payload=EmptyPayload()))
+
+        async def record_strike(error_code: str, error_message: str) -> bool:
+            now = time.monotonic()
+            while strikes and now - strikes[0] >= STRIKE_WINDOW_SECONDS:
+                strikes.popleft()
+            strikes.append(now)
+
+            delivered = await _send_error(websocket, error_code, error_message)
+            if len(strikes) >= MAX_STRIKES:
+                await _safe_close(websocket, WS_CLOSE_TOO_MANY_STRIKES)
+                return True
+            return not delivered
+
+        async def receive_loop() -> None:
+            nonlocal last_activity
+            while True:
+                raw = await websocket.receive()
+                if raw["type"] == "websocket.disconnect":
+                    return
+                if time.monotonic() >= session_deadline:
+                    await _safe_close(websocket, WS_CLOSE_UNAUTHORIZED)
+                    return
+
+                last_activity = time.monotonic()
+                text = raw.get("text")
+                data = raw.get("bytes")
+
+                if isinstance(text, str):
+                    if len(text.encode("utf-8")) > MAX_FRAME_BYTES:
+                        await _safe_close(websocket, WS_CLOSE_MESSAGE_TOO_BIG)
+                        return
+                    frame_text: str | None = text
+                elif isinstance(data, (bytes, bytearray)):
+                    if len(data) > MAX_FRAME_BYTES:
+                        await _safe_close(websocket, WS_CLOSE_MESSAGE_TOO_BIG)
+                        return
+                    frame_text = None
+                else:
+                    frame_text = None
+
+                if frame_text is None:
+                    if await record_strike(
+                        "invalid_message", "Messages must be JSON text frames."
+                    ):
+                        return
+                    continue
+
+                try:
+                    message = parse_client_message(frame_text)
+                except UnknownMessageTypeError:
+                    if await record_strike("unknown_message", "Unknown message type."):
+                        return
+                    continue
+                except InvalidMessageError:
+                    if await record_strike("invalid_message", "Message is malformed."):
+                        return
+                    continue
+
+                await dispatch(ctx, message)
+
+        async def heartbeat_loop() -> None:
+            nonlocal last_activity
+            next_ping = time.monotonic() + settings.ws_ping_interval_seconds
+            while True:
+                idle_deadline = last_activity + settings.ws_idle_timeout_seconds
+                wake_at = min(next_ping, idle_deadline, session_deadline)
+                await asyncio.sleep(max(0.0, wake_at - time.monotonic()))
+
+                now = time.monotonic()
+                if now >= session_deadline:
+                    await _safe_close(websocket, WS_CLOSE_UNAUTHORIZED)
+                    return
+                if now - last_activity >= settings.ws_idle_timeout_seconds:
+                    await _safe_close(websocket, WS_CLOSE_IDLE_TIMEOUT)
+                    return
+                if now >= next_ping:
+                    try:
+                        await websocket.send_text(ping_frame)
+                    except (WebSocketDisconnect, WebSocketDisconnected, RuntimeError):
+                        return
+                    next_ping = now + settings.ws_ping_interval_seconds
+
+        heartbeat_task = asyncio.create_task(heartbeat_loop())
+        receive_task = asyncio.create_task(receive_loop())
+        try:
+            done, pending = await asyncio.wait(
+                {heartbeat_task, receive_task},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+            for task in done:
+                if task.cancelled():
+                    continue
+                exc = task.exception()
+                if exc is not None and not isinstance(
+                    exc, (WebSocketDisconnect, WebSocketDisconnected)
+                ):
+                    logger.warning(
+                        "WebSocket loop failed for room=%s sid=%s.",
+                        code,
+                        identity.sid,
+                        exc_info=exc,
+                    )
+        except asyncio.CancelledError:
+            # Client shutdown can cancel this task during teardown; the finally
+            # block still runs disconnect cleanup and the task ends normally.
+            pass
     finally:
-        for task in (heartbeat_task, receive_task):
+        tasks = [task for task in (heartbeat_task, receive_task) if task is not None]
+        for task in tasks:
             if not task.done():
                 task.cancel()
-        with suppress(asyncio.CancelledError):
-            await asyncio.gather(
-                heartbeat_task,
-                receive_task,
-                return_exceptions=True,
-            )
+        if tasks:
+            with suppress(asyncio.CancelledError):
+                await asyncio.gather(*tasks, return_exceptions=True)
         manager.disconnect(code, identity.sid, websocket)

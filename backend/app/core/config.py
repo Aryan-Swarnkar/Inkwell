@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     db_pool_size: int = 5
     db_max_overflow: int = 10
     db_echo: bool = False
+    db_command_timeout_seconds: float = Field(default=3.0, gt=0)
+    health_check_timeout_seconds: float = Field(default=5.0, gt=0)
     allowed_origins: str = "http://localhost:3000"
     env: Literal["development", "production", "test"] = "development"
     ws_ping_interval_seconds: float = Field(default=20.0, gt=0)

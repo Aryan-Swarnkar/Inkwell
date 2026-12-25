@@ -3,6 +3,7 @@ import json
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from functools import lru_cache
 
 import jwt
@@ -27,6 +28,7 @@ class Identity:
     sid: str
     nickname: str
     account_id: str | None
+    expires_at: datetime
 
 
 @lru_cache(maxsize=8)
@@ -56,6 +58,7 @@ def identity_from_cookies(
         sid=claims.sid,
         nickname=claims.nickname,
         account_id=claims.account_id,
+        expires_at=claims.exp,
     )
 
 
