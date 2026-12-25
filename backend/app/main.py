@@ -1,20 +1,36 @@
-from collections.abc import Mapping
+import logging
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
+from typing import Annotated
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.session import router as session_router
 from app.core.config import Settings, get_settings
-from app.core.errors import AppError
+from app.core.db import (
+    create_db_engine,
+    create_session_factory,
+    get_db,
+    ping_database,
+)
+from app.core.errors import AppError, DatabaseUnavailableError
 from app.schemas.common import (
     ErrorDetail,
     ErrorResponse,
     HealthData,
     HealthResponse,
 )
+from app.store import InMemoryRoomStore
+from app.ws.endpoint import router as ws_router
+from app.ws.manager import ConnectionManager
+
+logger = logging.getLogger(__name__)
 
 HTTP_ERROR_CODES = {
     401: "unauthorized",
@@ -22,6 +38,13 @@ HTTP_ERROR_CODES = {
     404: "not_found",
     405: "method_not_allowed",
 }
+
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    yield
+    engine: AsyncEngine = app.state.engine
+    await engine.dispose()
 
 
 def _error_response(
@@ -72,8 +95,17 @@ async def _handle_http_exception(_request: Request, exc: Exception) -> JSONRespo
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     resolved = settings or get_settings()
-    app = FastAPI(title="Inkwell API", version="0.1.0")
+    engine = create_db_engine(resolved)
+    app = FastAPI(
+        title="Inkwell API",
+        version="0.1.0",
+        lifespan=_lifespan,
+    )
     app.state.settings = resolved
+    app.state.engine = engine
+    app.state.session_factory = create_session_factory(engine)
+    app.state.room_store = InMemoryRoomStore()
+    app.state.connection_manager = ConnectionManager()
     app.add_middleware(
         CORSMiddleware,
         allow_origins=resolved.allowed_origins_list,
@@ -85,10 +117,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(RequestValidationError, _handle_validation_error)
     app.add_exception_handler(StarletteHTTPException, _handle_http_exception)
     app.include_router(session_router)
+    app.include_router(ws_router)
 
     @app.get("/api/health", response_model=HealthResponse, tags=["health"])
-    async def health() -> HealthResponse:
-        return HealthResponse(data=HealthData(status="ok"))
+    async def health(
+        session: Annotated[AsyncSession, Depends(get_db)],
+    ) -> HealthResponse:
+        try:
+            await ping_database(session)
+        except (SQLAlchemyError, OSError) as exc:
+            logger.warning("Health check failed: database unavailable.")
+            raise DatabaseUnavailableError() from exc
+        return HealthResponse(data=HealthData(status="ok", db="ok"))
 
     return app
 

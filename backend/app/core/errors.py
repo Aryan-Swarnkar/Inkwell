@@ -22,6 +22,11 @@ class UnauthorizedError(AppError):
         super().__init__(message, code="unauthorized", status_code=401)
 
 
+class DatabaseUnavailableError(AppError):
+    def __init__(self, message: str = "Database is unavailable.") -> None:
+        super().__init__(message, code="database_unavailable", status_code=503)
+
+
 class InvalidSessionError(Exception):
     """Raised when a session cookie is malformed, tampered with, or expired."""
 

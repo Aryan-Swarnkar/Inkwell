@@ -24,6 +24,7 @@ from app.core.session import SESSION_COOKIE_NAME, create_session_token
 from tests.conftest import (
     TEST_CLERK_ISSUER,
     TEST_CLERK_JWKS_URL,
+    TEST_DATABASE_URL,
     TEST_SESSION_SECRET,
 )
 
@@ -64,6 +65,7 @@ def clerk_settings() -> Settings:
         session_secret=SecretStr(TEST_SESSION_SECRET),
         clerk_jwks_url=TEST_CLERK_JWKS_URL,
         clerk_issuer=TEST_CLERK_ISSUER,
+        database_url=SecretStr(TEST_DATABASE_URL),
         env="test",
     )
 
