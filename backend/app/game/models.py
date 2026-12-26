@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-DEFAULT_MAX_PLAYERS = 8
+from app.game.settings import RoomSettings
 
 
 def _utc_now() -> datetime:
@@ -25,5 +25,5 @@ class Room:
     players: dict[str, Player] = field(default_factory=dict)
     phase: str = "lobby"
     is_public: bool = False
-    max_players: int = DEFAULT_MAX_PLAYERS
+    settings: RoomSettings = field(default_factory=RoomSettings)
     created_at: datetime = field(default_factory=_utc_now)

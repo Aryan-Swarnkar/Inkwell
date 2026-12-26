@@ -1,4 +1,14 @@
-from app.schemas.ws import EmptyPayload, HelloOkMessage, HelloOkPayload
+from app.game.settings import SettingsUpdateError
+from app.schemas.ws import (
+    EmptyPayload,
+    ErrorMessage,
+    ErrorPayload,
+    HelloOkMessage,
+    HelloOkPayload,
+    RoomSettingsPayload,
+    SettingsUpdatedMessage,
+    UpdateSettingsPayload,
+)
 from app.ws.router import HandlerContext, register_handler
 
 
@@ -18,3 +28,30 @@ async def handle_hello(ctx: HandlerContext, _payload: EmptyPayload) -> None:
 @register_handler("pong")
 async def handle_pong(_ctx: HandlerContext, _payload: EmptyPayload) -> None:
     return
+
+
+@register_handler("update_settings")
+async def handle_update_settings(
+    ctx: HandlerContext, payload: UpdateSettingsPayload
+) -> None:
+    patch = payload.model_dump(exclude_unset=True)
+    try:
+        updated = await ctx.rooms_service.update_settings(
+            ctx.room, ctx.identity.sid, patch
+        )
+    except SettingsUpdateError as exc:
+        await ctx.reply(
+            ErrorMessage(payload=ErrorPayload(code=exc.code, message=exc.message))
+        )
+        return
+
+    await ctx.manager.broadcast(
+        ctx.room,
+        SettingsUpdatedMessage(
+            payload=RoomSettingsPayload(
+                max_players=updated.max_players,
+                rounds=updated.rounds,
+                draw_time=updated.draw_time,
+            )
+        ),
+    )

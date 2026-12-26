@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { RoomStatePayload } from "@/lib/messages";
-import { connect } from "@/lib/ws";
+import type { RoomStatePayload, SettingsPatch } from "@/lib/messages";
+import { SETTINGS_ERROR_CODES } from "@/lib/settings";
+import { connect, type RoomSocket } from "@/lib/ws";
 
 export type RoomStatus = "connecting" | "open" | "closed";
 
@@ -12,6 +13,7 @@ export interface RoomConnectionState {
   room: RoomStatePayload | null;
   closeCode: number | null;
   closeReason: string | null;
+  updateSettings: (patch: SettingsPatch) => Promise<void>;
 }
 
 interface InternalState {
@@ -22,6 +24,11 @@ interface InternalState {
   closeReason: string | null;
 }
 
+interface PendingSettingsRequest {
+  resolve: () => void;
+  reject: (error: Error) => void;
+}
+
 const INITIAL_STATE: InternalState = {
   code: null,
   status: "connecting",
@@ -30,8 +37,42 @@ const INITIAL_STATE: InternalState = {
   closeReason: null,
 };
 
+const CONNECTION_CLOSED_MESSAGE =
+  "The connection closed before settings were saved.";
+
 export function useRoom(code: string | null): RoomConnectionState {
   const [state, setState] = useState<InternalState>(INITIAL_STATE);
+  const socketRef = useRef<RoomSocket | null>(null);
+  const pendingSettingsRef = useRef<PendingSettingsRequest[]>([]);
+
+  const rejectPendingSettings = useCallback((message: string) => {
+    const pending = pendingSettingsRef.current.splice(0);
+    for (const request of pending) {
+      request.reject(new Error(message));
+    }
+  }, []);
+
+  const updateSettings = useCallback(
+    (patch: SettingsPatch): Promise<void> => {
+      const socket = socketRef.current;
+      return new Promise<void>((resolve, reject) => {
+        if (socket === null) {
+          reject(new Error("Could not reach the room. Try again."));
+          return;
+        }
+        const pending: PendingSettingsRequest = { resolve, reject };
+        pendingSettingsRef.current.push(pending);
+        if (!socket.send({ type: "update_settings", payload: patch })) {
+          const index = pendingSettingsRef.current.indexOf(pending);
+          if (index !== -1) {
+            pendingSettingsRef.current.splice(index, 1);
+          }
+          reject(new Error("Could not reach the room. Try again."));
+        }
+      });
+    },
+    []
+  );
 
   useEffect(() => {
     if (code === null) {
@@ -40,6 +81,7 @@ export function useRoom(code: string | null): RoomConnectionState {
 
     let active = true;
     const socket = connect(code);
+    socketRef.current = socket;
     const apply = (updater: (current: InternalState) => InternalState) => {
       if (!active) {
         return;
@@ -58,6 +100,14 @@ export function useRoom(code: string | null): RoomConnectionState {
         closeCode: event.code,
         closeReason: event.reason,
       }));
+      rejectPendingSettings(CONNECTION_CLOSED_MESSAGE);
+    });
+    const offError = socket.on("error", (payload) => {
+      if (!SETTINGS_ERROR_CODES.has(payload.code)) {
+        return;
+      }
+      const pending = pendingSettingsRef.current.shift();
+      pending?.reject(new Error(payload.message));
     });
     const offRoomState = socket.on("room_state", (payload) => {
       apply((current) => ({
@@ -115,18 +165,41 @@ export function useRoom(code: string | null): RoomConnectionState {
         };
       });
     });
+    const offSettingsUpdated = socket.on("settings_updated", (settings) => {
+      apply((current) => {
+        if (current.room === null) {
+          return current;
+        }
+        return {
+          ...current,
+          room: {
+            ...current.room,
+            max_players: settings.max_players,
+            settings,
+          },
+        };
+      });
+      const pending = pendingSettingsRef.current.shift();
+      pending?.resolve();
+    });
 
     return () => {
       active = false;
       offOpen();
       offClose();
+      offError();
       offRoomState();
       offPlayerJoined();
       offPlayerLeft();
       offHostChanged();
+      offSettingsUpdated();
+      if (socketRef.current === socket) {
+        socketRef.current = null;
+      }
+      rejectPendingSettings(CONNECTION_CLOSED_MESSAGE);
       socket.close();
     };
-  }, [code]);
+  }, [code, rejectPendingSettings]);
 
   if (code === null || state.code !== code) {
     return {
@@ -134,6 +207,7 @@ export function useRoom(code: string | null): RoomConnectionState {
       room: null,
       closeCode: null,
       closeReason: null,
+      updateSettings,
     };
   }
 
@@ -142,5 +216,6 @@ export function useRoom(code: string | null): RoomConnectionState {
     room: state.room,
     closeCode: state.closeCode,
     closeReason: state.closeReason,
+    updateSettings,
   };
 }

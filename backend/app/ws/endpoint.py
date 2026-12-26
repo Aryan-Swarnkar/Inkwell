@@ -131,6 +131,7 @@ async def room_socket(websocket: WebSocket, code: str) -> None:
             store=store,
             manager=manager,
             websocket=websocket,
+            rooms_service=rooms_service,
         )
         if not await _send_message(
             websocket, RoomStateMessage(payload=join_outcome.room_state)

@@ -17,6 +17,14 @@ export type WsCloseCode = (typeof WS_CLOSE_CODES)[keyof typeof WS_CLOSE_CODES];
 
 export type EmptyPayload = Record<string, never>;
 
+export interface RoomSettings {
+  max_players: number;
+  rounds: number;
+  draw_time: number;
+}
+
+export type SettingsPatch = Partial<RoomSettings>;
+
 export interface HelloMessage {
   type: "hello";
   payload: EmptyPayload;
@@ -27,7 +35,15 @@ export interface PongMessage {
   payload: EmptyPayload;
 }
 
-export type ClientMessage = HelloMessage | PongMessage;
+export interface UpdateSettingsMessage {
+  type: "update_settings";
+  payload: SettingsPatch;
+}
+
+export type ClientMessage =
+  | HelloMessage
+  | PongMessage
+  | UpdateSettingsMessage;
 
 export interface PingMessage {
   type: "ping";
@@ -67,6 +83,7 @@ export interface RoomStatePayload {
   host_sid: string;
   phase: string;
   max_players: number;
+  settings: RoomSettings;
   players: RoomPlayer[];
   you: string;
 }
@@ -99,6 +116,11 @@ export interface HostChangedMessage {
   payload: HostChangedPayload;
 }
 
+export interface SettingsUpdatedMessage {
+  type: "settings_updated";
+  payload: RoomSettings;
+}
+
 export type ServerMessage =
   | PingMessage
   | HelloOkMessage
@@ -106,7 +128,8 @@ export type ServerMessage =
   | RoomStateMessage
   | PlayerJoinedMessage
   | PlayerLeftMessage
-  | HostChangedMessage;
+  | HostChangedMessage
+  | SettingsUpdatedMessage;
 
 export type ServerMessageType = ServerMessage["type"];
 
@@ -118,6 +141,7 @@ export interface ServerPayloadMap {
   player_joined: RoomPlayer;
   player_left: PlayerLeftPayload;
   host_changed: HostChangedPayload;
+  settings_updated: RoomSettings;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -160,15 +184,35 @@ function parseRoomPlayers(value: unknown): RoomPlayer[] | null {
   return players;
 }
 
+function parseRoomSettings(value: unknown): RoomSettings | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const { max_players, rounds, draw_time } = value;
+  if (
+    typeof max_players !== "number" ||
+    !Number.isInteger(max_players) ||
+    typeof rounds !== "number" ||
+    !Number.isInteger(rounds) ||
+    typeof draw_time !== "number" ||
+    !Number.isInteger(draw_time)
+  ) {
+    return null;
+  }
+  return { max_players, rounds, draw_time };
+}
+
 function parseRoomStatePayload(value: Record<string, unknown>): RoomStatePayload | null {
-  const { code, host_sid, phase, max_players, players, you } = value;
+  const { code, host_sid, phase, max_players, settings, players, you } = value;
   const parsedPlayers = parseRoomPlayers(players);
+  const parsedSettings = parseRoomSettings(settings);
   if (
     typeof code !== "string" ||
     typeof host_sid !== "string" ||
     typeof phase !== "string" ||
     typeof max_players !== "number" ||
     !Number.isFinite(max_players) ||
+    parsedSettings === null ||
     parsedPlayers === null ||
     typeof you !== "string"
   ) {
@@ -179,6 +223,7 @@ function parseRoomStatePayload(value: Record<string, unknown>): RoomStatePayload
     host_sid,
     phase,
     max_players,
+    settings: parsedSettings,
     players: parsedPlayers,
     you,
   };
@@ -258,6 +303,13 @@ export function parseServerMessage(raw: string): ServerMessage | null {
         return null;
       }
       return { type, payload: { host_sid: payload.host_sid } };
+    case "settings_updated": {
+      const settings = parseRoomSettings(payload);
+      if (settings === null) {
+        return null;
+      }
+      return { type, payload: settings };
+    }
     default:
       return null;
   }

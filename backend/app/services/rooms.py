@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -15,7 +16,13 @@ from app.game.rooms import (
     normalize_code,
     remove_player,
 )
-from app.schemas.ws import PlayerPayload, RoomStatePayload
+from app.game.settings import (
+    NotHostError,
+    RoomSettings,
+    SettingsLockedError,
+    validate_settings_patch,
+)
+from app.schemas.ws import PlayerPayload, RoomSettingsPayload, RoomStatePayload
 from app.store.base import RoomStore
 
 
@@ -43,6 +50,14 @@ def _player_payload(player: Player) -> PlayerPayload:
         nickname=player.nickname,
         score=player.score,
         connected=player.connected,
+    )
+
+
+def _settings_payload(settings: RoomSettings) -> RoomSettingsPayload:
+    return RoomSettingsPayload(
+        max_players=settings.max_players,
+        rounds=settings.rounds,
+        draw_time=settings.draw_time,
     )
 
 
@@ -88,7 +103,7 @@ class RoomsService:
                 return RoomInfo(
                     code=room.code,
                     player_count=len(room.players),
-                    max_players=room.max_players,
+                    max_players=room.settings.max_players,
                 )
         except KeyError as exc:
             raise RoomNotFoundError() from exc
@@ -104,7 +119,7 @@ class RoomsService:
                 existing = room.players.get(identity.sid)
                 joined_player: PlayerPayload | None = None
                 if existing is None:
-                    if len(room.players) >= room.max_players:
+                    if len(room.players) >= room.settings.max_players:
                         raise RoomFullError()
                     if not room.players and not room.host_sid:
                         room.host_sid = identity.sid
@@ -129,7 +144,8 @@ class RoomsService:
                     code=room.code,
                     host_sid=room.host_sid,
                     phase=room.phase,
-                    max_players=room.max_players,
+                    max_players=room.settings.max_players,
+                    settings=_settings_payload(room.settings),
                     players=[
                         _player_payload(member) for member in room.players.values()
                     ],
@@ -169,6 +185,31 @@ class RoomsService:
                 return LeaveOutcome(new_host_sid=new_host_sid)
         except KeyError:
             return None
+
+    async def update_settings(
+        self,
+        code: str,
+        sid: str,
+        patch: Mapping[str, object],
+    ) -> RoomSettings:
+        normalized = normalize_code(code)
+        try:
+            async with self._store.lock(normalized):
+                room = await self._store.get(normalized)
+                if room is None:
+                    raise RoomNotFoundError()
+                if room.host_sid != sid:
+                    raise NotHostError()
+                if room.phase != "lobby":
+                    raise SettingsLockedError()
+                updated = validate_settings_patch(
+                    room.settings, patch, len(room.players)
+                )
+                # Validation succeeded, so the room changes atomically.
+                room.settings = updated
+                return updated
+        except KeyError as exc:
+            raise RoomNotFoundError() from exc
 
 
 def get_rooms_service(request: Request) -> RoomsService:

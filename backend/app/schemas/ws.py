@@ -30,7 +30,27 @@ class PongMessage(BaseModel):
     payload: EmptyPayload
 
 
-ClientMessage = Annotated[HelloMessage | PongMessage, Field(discriminator="type")]
+class UpdateSettingsPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Settings values are validated by app.game.settings so invalid values
+    # return the specific `invalid_settings` error instead of `invalid_message`.
+    max_players: object = None
+    rounds: object = None
+    draw_time: object = None
+
+
+class UpdateSettingsMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["update_settings"] = "update_settings"
+    payload: UpdateSettingsPayload
+
+
+ClientMessage = Annotated[
+    HelloMessage | PongMessage | UpdateSettingsMessage,
+    Field(discriminator="type"),
+]
 
 
 class PingMessage(BaseModel):
@@ -66,11 +86,18 @@ class PlayerPayload(BaseModel):
     connected: bool
 
 
+class RoomSettingsPayload(BaseModel):
+    max_players: int
+    rounds: int
+    draw_time: int
+
+
 class RoomStatePayload(BaseModel):
     code: str
     host_sid: str
     phase: str
     max_players: int
+    settings: RoomSettingsPayload
     players: list[PlayerPayload]
     you: str
 
@@ -103,6 +130,11 @@ class HostChangedMessage(BaseModel):
     payload: HostChangedPayload
 
 
+class SettingsUpdatedMessage(BaseModel):
+    type: Literal["settings_updated"] = "settings_updated"
+    payload: RoomSettingsPayload
+
+
 ServerMessage = (
     PingMessage
     | HelloOkMessage
@@ -111,9 +143,10 @@ ServerMessage = (
     | PlayerJoinedMessage
     | PlayerLeftMessage
     | HostChangedMessage
+    | SettingsUpdatedMessage
 )
 
-CLIENT_MESSAGE_TYPES = frozenset({"hello", "pong"})
+CLIENT_MESSAGE_TYPES = frozenset({"hello", "pong", "update_settings"})
 _CLIENT_MESSAGE_ADAPTER: TypeAdapter[ClientMessage] = TypeAdapter(ClientMessage)
 
 

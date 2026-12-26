@@ -10,11 +10,12 @@ import {
   RoomFullState,
   RoomNotFoundState,
 } from "@/components/lobby/room-closed";
+import { SettingsPanel } from "@/components/lobby/settings-panel";
 import { WS_CLOSE_CODES } from "@/lib/messages";
 import { useRoom } from "@/lib/use-room";
 
 export function RoomView({ code }: { code: string }) {
-  const { status, room, closeCode } = useRoom(code);
+  const { status, room, closeCode, updateSettings } = useRoom(code);
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
 
@@ -44,6 +45,8 @@ export function RoomView({ code }: { code: string }) {
 
   const players = room?.players ?? [];
   const hostSid = room?.host_sid ?? null;
+  const isHost = room !== null && room.host_sid === room.you;
+  const locked = room !== null && room.phase !== "lobby";
   let statusLabel = "Connecting";
   if (status === "open") {
     statusLabel = "Connected";
@@ -128,6 +131,27 @@ export function RoomView({ code }: { code: string }) {
             </CardContent>
           </Card>
         </section>
+
+        {room !== null ? (
+          <section aria-labelledby="settings-heading" className="space-y-3">
+            <h2
+              id="settings-heading"
+              className="text-base font-medium text-foreground"
+            >
+              Room settings
+            </h2>
+            <Card className="rounded-lg ring-border">
+              <CardContent>
+                <SettingsPanel
+                  settings={room.settings}
+                  isHost={isHost}
+                  locked={locked}
+                  onChange={updateSettings}
+                />
+              </CardContent>
+            </Card>
+          </section>
+        ) : null}
       </div>
     </main>
   );
