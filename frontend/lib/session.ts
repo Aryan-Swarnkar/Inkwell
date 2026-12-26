@@ -165,6 +165,33 @@ async function postSession(
   return parseSessionPayload(payload);
 }
 
+/** Read the current session, or null when there is no valid session cookie. */
+export async function getSession(): Promise<Session | null> {
+  let response: Response;
+  try {
+    response = await fetch("/api/session", {
+      method: "GET",
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+    });
+  } catch {
+    throw new SessionRequestError("Could not reach the server. Try again.");
+  }
+
+  const payload = await readJson(response);
+  if (response.status === 401) {
+    return null;
+  }
+  if (!response.ok) {
+    const { code, message } = parseErrorPayload(payload);
+    throw new SessionRequestError(
+      message ?? "Could not read your session. Try again.",
+      code
+    );
+  }
+  return parseSessionPayload(payload);
+}
+
 /**
  * Save a nickname.
  *

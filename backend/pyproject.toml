@@ -8,6 +8,9 @@ dependencies = [
     "uvicorn[standard]",
     "pydantic-settings",
     "pyjwt[crypto]",
+    "sqlalchemy[asyncio]>=2.1.10",
+    "asyncpg>=0.32.0",
+    "alembic>=1.20.1",
 ]
 
 [dependency-groups]

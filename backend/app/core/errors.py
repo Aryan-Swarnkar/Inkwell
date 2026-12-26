@@ -22,6 +22,27 @@ class UnauthorizedError(AppError):
         super().__init__(message, code="unauthorized", status_code=401)
 
 
+class DatabaseUnavailableError(AppError):
+    def __init__(self, message: str = "Database is unavailable.") -> None:
+        super().__init__(message, code="database_unavailable", status_code=503)
+
+
+class RoomNotFoundError(AppError):
+    def __init__(self, message: str = "Room not found.") -> None:
+        super().__init__(message, code="room_not_found", status_code=404)
+
+
+class RoomsFullError(AppError):
+    def __init__(
+        self, message: str = "All rooms are busy right now. Try again in a minute."
+    ) -> None:
+        super().__init__(message, code="rooms_full", status_code=503)
+
+
+class RoomFullError(Exception):
+    """Raised when a room has no free player slots."""
+
+
 class InvalidSessionError(Exception):
     """Raised when a session cookie is malformed, tampered with, or expired."""
 

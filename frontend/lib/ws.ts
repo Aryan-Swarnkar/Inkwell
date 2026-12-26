@@ -1,0 +1,186 @@
+import {
+  type ClientMessage,
+  type EmptyPayload,
+  parseServerMessage,
+  type ServerMessageType,
+  type ServerPayloadMap,
+} from "@/lib/messages";
+
+const DEFAULT_WS_URL = "ws://localhost:8000";
+
+export interface RoomSocketClose {
+  code: number;
+  reason: string;
+}
+
+export interface RoomSocket {
+  send(message: ClientMessage): boolean;
+  on<T extends ServerMessageType>(
+    type: T,
+    handler: (payload: ServerPayloadMap[T]) => void
+  ): () => void;
+  onOpen(handler: () => void): () => void;
+  onClose(handler: (close: RoomSocketClose) => void): () => void;
+  close(): void;
+}
+
+type HandlerMap = {
+  [T in ServerMessageType]: Set<(payload: ServerPayloadMap[T]) => void>;
+};
+
+function createHandlerMap(): HandlerMap {
+  return {
+    ping: new Set(),
+    hello_ok: new Set(),
+    error: new Set(),
+    room_state: new Set(),
+    player_joined: new Set(),
+    player_left: new Set(),
+    host_changed: new Set(),
+  };
+}
+
+function websocketBaseUrl(): string {
+  if (process.env.NODE_ENV === "production") {
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    return `${protocol}//${window.location.host}`;
+  }
+  return (process.env.NEXT_PUBLIC_WS_URL || DEFAULT_WS_URL).replace(/\/+$/, "");
+}
+
+function roomSocketUrl(code: string): string {
+  return `${websocketBaseUrl()}/ws/rooms/${encodeURIComponent(code)}`;
+}
+
+function sendPong(socket: WebSocket): void {
+  if (socket.readyState !== WebSocket.OPEN) {
+    return;
+  }
+  socket.send(JSON.stringify({ type: "pong", payload: {} }));
+}
+
+export function connect(code: string): RoomSocket {
+  const socket = new WebSocket(roomSocketUrl(code));
+  const handlers = createHandlerMap();
+  const openHandlers = new Set<() => void>();
+  const closeHandlers = new Set<(close: RoomSocketClose) => void>();
+
+  socket.onopen = () => {
+    for (const handler of [...openHandlers]) {
+      handler();
+    }
+  };
+
+  socket.onclose = (event: CloseEvent) => {
+    const close: RoomSocketClose = {
+      code: event.code,
+      reason: event.reason,
+    };
+    for (const handler of [...closeHandlers]) {
+      handler(close);
+    }
+  };
+
+  socket.onmessage = (event: MessageEvent<unknown>) => {
+    if (typeof event.data !== "string") {
+      return;
+    }
+    const message = parseServerMessage(event.data);
+    if (message === null) {
+      return;
+    }
+
+    if (message.type === "ping") {
+      sendPong(socket);
+    }
+
+    switch (message.type) {
+      case "ping": {
+        const payload: EmptyPayload = message.payload;
+        for (const handler of [...handlers.ping]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "hello_ok": {
+        const payload = message.payload;
+        for (const handler of [...handlers.hello_ok]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "error": {
+        const payload = message.payload;
+        for (const handler of [...handlers.error]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "room_state": {
+        const payload = message.payload;
+        for (const handler of [...handlers.room_state]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "player_joined": {
+        const payload = message.payload;
+        for (const handler of [...handlers.player_joined]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "player_left": {
+        const payload = message.payload;
+        for (const handler of [...handlers.player_left]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "host_changed": {
+        const payload = message.payload;
+        for (const handler of [...handlers.host_changed]) {
+          handler(payload);
+        }
+        break;
+      }
+    }
+  };
+
+  return {
+    send(message) {
+      if (socket.readyState !== WebSocket.OPEN) {
+        return false;
+      }
+      socket.send(JSON.stringify(message));
+      return true;
+    },
+    on(type, handler) {
+      const listeners = handlers[type] as unknown as Set<typeof handler>;
+      listeners.add(handler);
+      return () => {
+        listeners.delete(handler);
+      };
+    },
+    onOpen(handler) {
+      openHandlers.add(handler);
+      return () => {
+        openHandlers.delete(handler);
+      };
+    },
+    onClose(handler) {
+      closeHandlers.add(handler);
+      return () => {
+        closeHandlers.delete(handler);
+      };
+    },
+    close() {
+      if (
+        socket.readyState === WebSocket.CONNECTING ||
+        socket.readyState === WebSocket.OPEN
+      ) {
+        socket.close();
+      }
+    },
+  };
+}

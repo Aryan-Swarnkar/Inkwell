@@ -14,6 +14,7 @@ class ErrorResponse(BaseModel):
 
 class HealthData(BaseModel):
     status: Literal["ok"] = "ok"
+    db: Literal["ok"] = "ok"
 
 
 class HealthResponse(BaseModel):
