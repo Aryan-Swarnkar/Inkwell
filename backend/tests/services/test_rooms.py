@@ -1,0 +1,138 @@
+import asyncio
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from app.core.auth import Identity
+from app.core.config import Settings
+from app.core.errors import RoomFullError
+from app.game.models import Player, Room
+from app.services.rooms import JoinOutcome, RoomsService
+from app.store.memory import InMemoryRoomStore
+
+CODE = "ABC234"
+
+
+def _identity(sid: str, nickname: str = "Player") -> Identity:
+    return Identity(
+        sid=sid,
+        nickname=nickname,
+        account_id=None,
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+    )
+
+
+@pytest.mark.asyncio
+async def test_concurrent_joins_never_exceed_max_players(
+    settings: Settings,
+) -> None:
+    store = InMemoryRoomStore()
+    await store.create(
+        Room(
+            code=CODE,
+            host_sid="sid-0",
+            created_at=datetime.now(UTC),
+            max_players=2,
+        )
+    )
+    service = RoomsService(store, settings)
+
+    results = await asyncio.gather(
+        *(
+            service.join_room(CODE.lower(), _identity(f"sid-{index}"))
+            for index in range(10)
+        ),
+        return_exceptions=True,
+    )
+
+    successes = [result for result in results if isinstance(result, JoinOutcome)]
+    full_errors = [result for result in results if isinstance(result, RoomFullError)]
+    room = await store.get(CODE)
+
+    assert len(successes) == 2
+    assert len(full_errors) == 8
+    assert room is not None
+    assert len(room.players) == 2
+    assert len(successes[0].room_state.players) == 1
+    assert len(successes[1].room_state.players) == 2
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_leave_promotes_oldest_remaining_player(
+    settings: Settings,
+) -> None:
+    store = InMemoryRoomStore()
+    base = datetime.now(UTC)
+    room = Room(
+        code=CODE,
+        host_sid="host",
+        created_at=base,
+        players={
+            "host": Player(sid="host", nickname="Host", joined_at=base),
+            "second": Player(
+                sid="second",
+                nickname="Second",
+                joined_at=base + timedelta(seconds=1),
+            ),
+            "third": Player(
+                sid="third",
+                nickname="Third",
+                joined_at=base + timedelta(seconds=2),
+            ),
+        },
+    )
+    await store.create(room)
+    service = RoomsService(store, settings)
+
+    outcome = await service.leave_room(CODE, "host")
+    second_outcome = await service.leave_room(CODE, "second")
+    third_outcome = await service.leave_room(CODE, "third")
+
+    assert outcome is not None
+    assert outcome.new_host_sid == "second"
+    assert second_outcome is not None
+    assert second_outcome.new_host_sid == "third"
+    assert third_outcome is not None
+    assert third_outcome.new_host_sid is None
+    assert room.host_sid == ""
+    assert room.players == {}
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_create_room_retries_on_code_collision(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = InMemoryRoomStore()
+    existing = Room(code="AAAAAA", host_sid="other", created_at=datetime.now(UTC))
+    await store.create(existing)
+    codes = iter(["AAAAAA", "BBBBBB"])
+    monkeypatch.setattr("app.services.rooms.generate_code", lambda: next(codes))
+    service = RoomsService(store, settings)
+
+    room = await service.create_room(_identity("host", "Host"))
+
+    assert room.code == "BBBBBB"
+    assert await store.get("BBBBBB") is room
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_first_join_after_host_left_empty_room_becomes_host(
+    settings: Settings,
+) -> None:
+    store = InMemoryRoomStore()
+    room = Room(code=CODE, host_sid="host", created_at=datetime.now(UTC))
+    await store.create(room)
+    service = RoomsService(store, settings)
+
+    joined = await service.join_room(CODE, _identity("host", "Host"))
+    left = await service.leave_room(CODE, "host")
+    joined_again = await service.join_room(CODE, _identity("new", "New"))
+
+    assert joined.room_state.host_sid == "host"
+    assert left is not None
+    assert left.new_host_sid is None
+    assert joined_again.room_state.host_sid == "new"
+    await store.close()

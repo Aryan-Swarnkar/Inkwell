@@ -1,6 +1,8 @@
 export const NICKNAME_MIN_LENGTH = 2;
 export const NICKNAME_MAX_LENGTH = 16;
 export const NICKNAME_PATTERN = /^[A-Za-z0-9 _-]+$/;
+export const NICKNAME_HELP =
+  "2 to 16 characters. Letters, numbers, spaces, underscores, or hyphens.";
 
 export type NicknameValidation =
   | { ok: true }

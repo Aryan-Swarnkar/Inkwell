@@ -59,7 +59,59 @@ class ErrorMessage(BaseModel):
     payload: ErrorPayload
 
 
-ServerMessage = PingMessage | HelloOkMessage | ErrorMessage
+class PlayerPayload(BaseModel):
+    sid: str
+    nickname: str
+    score: int
+    connected: bool
+
+
+class RoomStatePayload(BaseModel):
+    code: str
+    host_sid: str
+    phase: str
+    max_players: int
+    players: list[PlayerPayload]
+    you: str
+
+
+class RoomStateMessage(BaseModel):
+    type: Literal["room_state"] = "room_state"
+    payload: RoomStatePayload
+
+
+class PlayerJoinedMessage(BaseModel):
+    type: Literal["player_joined"] = "player_joined"
+    payload: PlayerPayload
+
+
+class PlayerLeftPayload(BaseModel):
+    sid: str
+
+
+class PlayerLeftMessage(BaseModel):
+    type: Literal["player_left"] = "player_left"
+    payload: PlayerLeftPayload
+
+
+class HostChangedPayload(BaseModel):
+    host_sid: str
+
+
+class HostChangedMessage(BaseModel):
+    type: Literal["host_changed"] = "host_changed"
+    payload: HostChangedPayload
+
+
+ServerMessage = (
+    PingMessage
+    | HelloOkMessage
+    | ErrorMessage
+    | RoomStateMessage
+    | PlayerJoinedMessage
+    | PlayerLeftMessage
+    | HostChangedMessage
+)
 
 CLIENT_MESSAGE_TYPES = frozenset({"hello", "pong"})
 _CLIENT_MESSAGE_ADAPTER: TypeAdapter[ClientMessage] = TypeAdapter(ClientMessage)

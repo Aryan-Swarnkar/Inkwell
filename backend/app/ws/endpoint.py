@@ -9,22 +9,33 @@ from starlette.websockets import WebSocketDisconnect, WebSocketDisconnected
 
 from app.core.auth import identity_from_cookies
 from app.core.config import Settings
+from app.core.errors import RoomFullError, RoomNotFoundError
+from app.game.rooms import normalize_code
 from app.schemas.ws import (
     EmptyPayload,
     ErrorMessage,
     ErrorPayload,
+    HostChangedMessage,
+    HostChangedPayload,
     InvalidMessageError,
     PingMessage,
+    PlayerJoinedMessage,
+    PlayerLeftMessage,
+    PlayerLeftPayload,
+    RoomStateMessage,
+    ServerMessage,
     UnknownMessageTypeError,
     encode_server_message,
     parse_client_message,
 )
+from app.services.rooms import RoomsService
 from app.store.base import RoomStore
 from app.ws import handlers as _ws_handlers  # noqa: F401
 from app.ws.close_codes import (
     WS_CLOSE_IDLE_TIMEOUT,
     WS_CLOSE_MESSAGE_TOO_BIG,
     WS_CLOSE_POLICY_VIOLATION,
+    WS_CLOSE_ROOM_FULL,
     WS_CLOSE_ROOM_NOT_FOUND,
     WS_CLOSE_TOO_MANY_STRIKES,
     WS_CLOSE_UNAUTHORIZED,
@@ -52,23 +63,28 @@ async def _accept_and_close(websocket: WebSocket, code: int) -> None:
     await _safe_close(websocket, code)
 
 
-async def _send_error(websocket: WebSocket, code: str, message: str) -> bool:
+async def _send_message(websocket: WebSocket, message: ServerMessage) -> bool:
     try:
-        await websocket.send_text(
-            encode_server_message(
-                ErrorMessage(payload=ErrorPayload(code=code, message=message))
-            )
-        )
+        await websocket.send_text(encode_server_message(message))
     except (WebSocketDisconnect, WebSocketDisconnected, RuntimeError):
         return False
     return True
+
+
+async def _send_error(websocket: WebSocket, code: str, message: str) -> bool:
+    return await _send_message(
+        websocket,
+        ErrorMessage(payload=ErrorPayload(code=code, message=message)),
+    )
 
 
 @router.websocket("/ws/rooms/{code}")
 async def room_socket(websocket: WebSocket, code: str) -> None:
     settings: Settings = websocket.app.state.settings
     store: RoomStore = websocket.app.state.room_store
+    rooms_service: RoomsService = websocket.app.state.rooms_service
     manager: ConnectionManager = websocket.app.state.connection_manager
+    room_code = normalize_code(code)
 
     origin = websocket.headers.get("origin")
     if origin is None or origin not in settings.allowed_origins_list:
@@ -87,22 +103,45 @@ async def room_socket(websocket: WebSocket, code: str) -> None:
         await _accept_and_close(websocket, WS_CLOSE_UNAUTHORIZED)
         return
 
-    if await store.get(code) is None:
+    if await store.get(room_code) is None:
         await _accept_and_close(websocket, WS_CLOSE_ROOM_NOT_FOUND)
         return
 
     await websocket.accept()
     heartbeat_task: asyncio.Task[None] | None = None
     receive_task: asyncio.Task[None] | None = None
+    joined = False
     try:
-        await manager.connect(code, identity.sid, websocket)
+        try:
+            join_outcome = await rooms_service.join_room(room_code, identity)
+        except RoomNotFoundError:
+            await _safe_close(websocket, WS_CLOSE_ROOM_NOT_FOUND)
+            return
+        except RoomFullError:
+            await _safe_close(websocket, WS_CLOSE_ROOM_FULL)
+            return
+        joined = True
+
+        # Register before sending so a replacement socket closes the old one
+        # with 4006 and the old socket's cleanup sees it is no longer current.
+        await manager.connect(room_code, identity.sid, websocket)
         ctx = HandlerContext(
             identity=identity,
-            room=code,
+            room=room_code,
             store=store,
             manager=manager,
             websocket=websocket,
         )
+        if not await _send_message(
+            websocket, RoomStateMessage(payload=join_outcome.room_state)
+        ):
+            return
+        if join_outcome.joined_player is not None:
+            await manager.broadcast(
+                room_code,
+                PlayerJoinedMessage(payload=join_outcome.joined_player),
+                exclude=identity.sid,
+            )
         session_deadline = time.monotonic() + max(
             0.0,
             identity.expires_at.timestamp() - time.time(),
@@ -212,7 +251,7 @@ async def room_socket(websocket: WebSocket, code: str) -> None:
                 ):
                     logger.warning(
                         "WebSocket loop failed for room=%s sid=%s.",
-                        code,
+                        room_code,
                         identity.sid,
                         exc_info=exc,
                     )
@@ -228,4 +267,21 @@ async def room_socket(websocket: WebSocket, code: str) -> None:
         if tasks:
             with suppress(asyncio.CancelledError):
                 await asyncio.gather(*tasks, return_exceptions=True)
-        manager.disconnect(code, identity.sid, websocket)
+        was_current = manager.is_current(room_code, identity.sid, websocket)
+        manager.disconnect(room_code, identity.sid, websocket)
+        if joined and was_current:
+            leave_outcome = await rooms_service.leave_room(room_code, identity.sid)
+            if leave_outcome is not None:
+                await manager.broadcast(
+                    room_code,
+                    PlayerLeftMessage(payload=PlayerLeftPayload(sid=identity.sid)),
+                )
+                if leave_outcome.new_host_sid is not None:
+                    await manager.broadcast(
+                        room_code,
+                        HostChangedMessage(
+                            payload=HostChangedPayload(
+                                host_sid=leave_outcome.new_host_sid
+                            )
+                        ),
+                    )

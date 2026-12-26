@@ -1,24 +1,24 @@
 "use client";
 
 import { useAuth } from "@clerk/nextjs";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { pickRandomNickname } from "@/lib/nicknames";
+import { createRoom, RoomRequestError } from "@/lib/rooms";
 import {
   ensureSession,
   SessionRequestError,
   SessionSupersededError,
 } from "@/lib/session";
 import { cn } from "@/lib/utils";
-import { validateNickname } from "@/lib/validation";
-
-const NICKNAME_HELP =
-  "2 to 16 characters. Letters, numbers, spaces, underscores, or hyphens.";
+import { NICKNAME_HELP, validateNickname } from "@/lib/validation";
 
 export function NicknameForm() {
   const { getToken } = useAuth();
+  const router = useRouter();
   const [nickname, setNickname] = useState("");
   const [touched, setTouched] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -68,6 +68,37 @@ export function NicknameForm() {
           ? error.message
           : "Could not save your nickname. Try again."
       );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleCreateRoom() {
+    if (!isValid || submitting) {
+      return;
+    }
+
+    setSubmitting(true);
+    clearSessionFeedback();
+
+    try {
+      await ensureSession(nickname, getToken);
+      const room = await createRoom();
+      router.push(`/room/${encodeURIComponent(room.code)}`);
+    } catch (error) {
+      if (error instanceof SessionSupersededError) {
+        return;
+      }
+      if (error instanceof RoomRequestError && error.code === "rooms_full") {
+        setSubmitError("All rooms are busy right now. Try again in a minute.");
+      } else if (
+        error instanceof RoomRequestError ||
+        error instanceof SessionRequestError
+      ) {
+        setSubmitError(error.message);
+      } else {
+        setSubmitError("Could not create a room. Try again.");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -132,7 +163,7 @@ export function NicknameForm() {
           type="button"
           variant="secondary"
           disabled={!isValid || submitting}
-          onClick={() => void handleSessionSubmit()}
+          onClick={() => void handleCreateRoom()}
           className="w-full rounded-md px-3 sm:w-auto"
         >
           Create room

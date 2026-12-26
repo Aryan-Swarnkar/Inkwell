@@ -30,6 +30,9 @@ class ConnectionManager:
                     sid,
                 )
 
+    def is_current(self, room: str, sid: str, websocket: WebSocket) -> bool:
+        return self._connections.get(room, {}).get(sid) is websocket
+
     def disconnect(
         self, room: str, sid: str, websocket: WebSocket | None = None
     ) -> None:

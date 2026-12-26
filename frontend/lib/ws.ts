@@ -8,12 +8,19 @@ import {
 
 const DEFAULT_WS_URL = "ws://localhost:8000";
 
+export interface RoomSocketClose {
+  code: number;
+  reason: string;
+}
+
 export interface RoomSocket {
   send(message: ClientMessage): boolean;
   on<T extends ServerMessageType>(
     type: T,
     handler: (payload: ServerPayloadMap[T]) => void
   ): () => void;
+  onOpen(handler: () => void): () => void;
+  onClose(handler: (close: RoomSocketClose) => void): () => void;
   close(): void;
 }
 
@@ -26,6 +33,10 @@ function createHandlerMap(): HandlerMap {
     ping: new Set(),
     hello_ok: new Set(),
     error: new Set(),
+    room_state: new Set(),
+    player_joined: new Set(),
+    player_left: new Set(),
+    host_changed: new Set(),
   };
 }
 
@@ -51,6 +62,24 @@ function sendPong(socket: WebSocket): void {
 export function connect(code: string): RoomSocket {
   const socket = new WebSocket(roomSocketUrl(code));
   const handlers = createHandlerMap();
+  const openHandlers = new Set<() => void>();
+  const closeHandlers = new Set<(close: RoomSocketClose) => void>();
+
+  socket.onopen = () => {
+    for (const handler of [...openHandlers]) {
+      handler();
+    }
+  };
+
+  socket.onclose = (event: CloseEvent) => {
+    const close: RoomSocketClose = {
+      code: event.code,
+      reason: event.reason,
+    };
+    for (const handler of [...closeHandlers]) {
+      handler(close);
+    }
+  };
 
   socket.onmessage = (event: MessageEvent<unknown>) => {
     if (typeof event.data !== "string") {
@@ -87,6 +116,34 @@ export function connect(code: string): RoomSocket {
         }
         break;
       }
+      case "room_state": {
+        const payload = message.payload;
+        for (const handler of [...handlers.room_state]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "player_joined": {
+        const payload = message.payload;
+        for (const handler of [...handlers.player_joined]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "player_left": {
+        const payload = message.payload;
+        for (const handler of [...handlers.player_left]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "host_changed": {
+        const payload = message.payload;
+        for (const handler of [...handlers.host_changed]) {
+          handler(payload);
+        }
+        break;
+      }
     }
   };
 
@@ -103,6 +160,18 @@ export function connect(code: string): RoomSocket {
       listeners.add(handler);
       return () => {
         listeners.delete(handler);
+      };
+    },
+    onOpen(handler) {
+      openHandlers.add(handler);
+      return () => {
+        openHandlers.delete(handler);
+      };
+    },
+    onClose(handler) {
+      closeHandlers.add(handler);
+      return () => {
+        closeHandlers.delete(handler);
       };
     },
     close() {

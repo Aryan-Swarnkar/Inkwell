@@ -10,6 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.api.rooms import router as rooms_router
 from app.api.session import router as session_router
 from app.core.config import Settings, get_settings
 from app.core.db import (
@@ -24,6 +25,7 @@ from app.schemas.common import (
     HealthData,
     HealthResponse,
 )
+from app.services.rooms import RoomsService
 from app.store import InMemoryRoomStore
 from app.ws.endpoint import router as ws_router
 from app.ws.manager import ConnectionManager
@@ -41,6 +43,7 @@ HTTP_ERROR_CODES = {
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     yield
+    await app.state.room_store.close()
     engine: AsyncEngine = app.state.engine
     await engine.dispose()
 
@@ -103,6 +106,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.session_factory = create_session_factory(engine)
     app.state.room_store = InMemoryRoomStore()
+    app.state.rooms_service = RoomsService(app.state.room_store, resolved)
     app.state.connection_manager = ConnectionManager()
     app.add_middleware(
         CORSMiddleware,
@@ -115,6 +119,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(RequestValidationError, _handle_validation_error)
     app.add_exception_handler(StarletteHTTPException, _handle_http_exception)
     app.include_router(session_router)
+    app.include_router(rooms_router)
     app.include_router(ws_router)
 
     @app.get("/api/health", response_model=HealthResponse, tags=["health"])

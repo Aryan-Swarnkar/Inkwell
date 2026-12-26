@@ -1,4 +1,5 @@
 import asyncio
+import time
 from datetime import UTC, datetime
 
 import pytest
@@ -7,12 +8,33 @@ from app.game.models import Player, Room
 from app.store.memory import InMemoryRoomStore
 
 
-def _room(code: str = "ABCD") -> Room:
+def _room(code: str = "ABCD", *, with_player: bool = True) -> Room:
+    players = (
+        {
+            "sid-1": Player(
+                sid="sid-1",
+                nickname="Pencil Pete",
+                joined_at=datetime.now(UTC),
+            )
+        }
+        if with_player
+        else {}
+    )
     return Room(
         code=code,
+        host_sid="sid-1",
         created_at=datetime.now(UTC),
-        players={"sid-1": Player(sid="sid-1", nickname="Pencil Pete")},
+        players=players,
     )
+
+
+async def _wait_for_absence(store: InMemoryRoomStore, code: str) -> bool:
+    deadline = time.monotonic() + 1.0
+    while time.monotonic() < deadline:
+        if await store.get(code) is None:
+            return True
+        await asyncio.sleep(0.01)
+    return False
 
 
 @pytest.mark.asyncio
@@ -83,3 +105,48 @@ async def test_concurrent_mutations_on_same_room_are_serialized() -> None:
     await asyncio.gather(first_task, second_task)
 
     assert events == ["first-start", "first-end", "second-start"]
+
+
+@pytest.mark.asyncio
+async def test_schedule_delete_removes_empty_room() -> None:
+    store = InMemoryRoomStore()
+    await store.create(_room("ABCD", with_player=False))
+
+    await store.schedule_delete("ABCD", 0.02)
+
+    assert await _wait_for_absence(store, "ABCD")
+
+
+@pytest.mark.asyncio
+async def test_schedule_delete_keeps_occupied_room() -> None:
+    store = InMemoryRoomStore()
+    await store.create(_room("ABCD"))
+
+    await store.schedule_delete("ABCD", 0.02)
+    await asyncio.sleep(0.08)
+
+    assert await store.get("ABCD") is not None
+
+
+@pytest.mark.asyncio
+async def test_cancel_delete_keeps_room() -> None:
+    store = InMemoryRoomStore()
+    await store.create(_room("ABCD", with_player=False))
+
+    await store.schedule_delete("ABCD", 0.05)
+    await store.cancel_delete("ABCD")
+    await asyncio.sleep(0.1)
+
+    assert await store.get("ABCD") is not None
+
+
+@pytest.mark.asyncio
+async def test_close_cancels_pending_deletes() -> None:
+    store = InMemoryRoomStore()
+    await store.create(_room("ABCD", with_player=False))
+    await store.schedule_delete("ABCD", 0.05)
+
+    await store.close()
+    await asyncio.sleep(0.1)
+
+    assert await store.get("ABCD") is None
