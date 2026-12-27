@@ -1,0 +1,68 @@
+from dataclasses import dataclass
+from datetime import datetime
+
+SCOPE_ALL = "all"
+SCOPE_DRAWER = "drawer"
+SCOPE_GUESSERS = "guessers"
+
+
+def scope_sid(sid: str) -> str:
+    return f"sid:{sid}"
+
+
+@dataclass(frozen=True, slots=True)
+class Event:
+    scope: str
+    type: str
+    payload: object | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class GameStartedPayload:
+    total_rounds: int
+
+
+@dataclass(frozen=True, slots=True)
+class ChooseWordPayload:
+    choices: tuple[str, ...]
+    ends_at_ms: int
+    server_now_ms: int
+
+
+@dataclass(frozen=True, slots=True)
+class TurnStartedPayload:
+    round: int
+    total_rounds: int
+    drawer_sid: str
+    pattern: str
+    ends_at_ms: int
+    server_now_ms: int
+
+
+@dataclass(frozen=True, slots=True)
+class YourWordPayload:
+    word: str
+
+
+@dataclass(frozen=True, slots=True)
+class TurnEndedPayload:
+    word: str | None
+    deltas: dict[str, int]
+    scores: dict[str, int]
+
+
+@dataclass(frozen=True, slots=True)
+class RankingEntry:
+    sid: str
+    nickname: str
+    score: int
+    rank: int
+
+
+@dataclass(frozen=True, slots=True)
+class GameEndedPayload:
+    ranking: tuple[RankingEntry, ...]
+
+
+def to_ms(value: datetime) -> int:
+    return int(value.timestamp() * 1000)

@@ -1,3 +1,4 @@
+from app.game.errors import WrongPhaseError
 from app.game.models import Player, Room
 
 
@@ -41,13 +42,6 @@ class NotEnoughPlayersError(LobbyActionError):
         super().__init__(message)
 
 
-class GameNotAvailableError(LobbyActionError):
-    code = "game_not_available"
-
-    def __init__(self, message: str = "The game is not available yet.") -> None:
-        super().__init__(message)
-
-
 class KickedFromRoomError(Exception):
     """Raised when a kicked session tries to rejoin a room."""
 
@@ -55,6 +49,8 @@ class KickedFromRoomError(Exception):
 def validate_start_game(room: Room, actor_sid: str) -> None:
     if room.host_sid != actor_sid:
         raise LobbyNotHostError("Only the host can start the game.")
+    if room.phase != "lobby":
+        raise WrongPhaseError("The game can only start from the lobby.")
     if len(room.players) < 2:
         raise NotEnoughPlayersError()
 

@@ -17,7 +17,9 @@ function PhasePlaceholder() {
     <main className="flex flex-1 flex-col items-center justify-center px-4 py-12 sm:px-6">
       <Card className="w-full max-w-md gap-0 rounded-lg py-0 ring-border">
         <CardContent className="p-6">
-          <p className="text-base text-muted-foreground">Game in progress.</p>
+          <p className="text-base text-muted-foreground">
+            Game in progress. Game screen comes in unit 10.
+          </p>
         </CardContent>
       </Card>
     </main>

@@ -17,6 +17,21 @@ export type WsCloseCode = (typeof WS_CLOSE_CODES)[keyof typeof WS_CLOSE_CODES];
 
 export type EmptyPayload = Record<string, never>;
 
+export type RoomPhase =
+  | "lobby"
+  | "choosing_word"
+  | "drawing"
+  | "turn_end"
+  | "game_end";
+
+const ROOM_PHASES: readonly RoomPhase[] = [
+  "lobby",
+  "choosing_word",
+  "drawing",
+  "turn_end",
+  "game_end",
+];
+
 export interface RoomSettings {
   max_players: number;
   rounds: number;
@@ -54,12 +69,22 @@ export interface KickPlayerMessage {
   payload: KickPlayerPayload;
 }
 
+export interface PickWordPayload {
+  index: number;
+}
+
+export interface PickWordMessage {
+  type: "pick_word";
+  payload: PickWordPayload;
+}
+
 export type ClientMessage =
   | HelloMessage
   | PongMessage
   | UpdateSettingsMessage
   | StartGameMessage
-  | KickPlayerMessage;
+  | KickPlayerMessage
+  | PickWordMessage;
 
 export interface PingMessage {
   type: "ping";
@@ -97,11 +122,19 @@ export interface RoomPlayer {
 export interface RoomStatePayload {
   code: string;
   host_sid: string;
-  phase: string;
+  phase: RoomPhase;
   max_players: number;
   settings: RoomSettings;
   players: RoomPlayer[];
   you: string;
+  round: number | null;
+  total_rounds: number | null;
+  drawer_sid: string | null;
+  pattern: string | null;
+  word: string | null;
+  scores: Record<string, number>;
+  ends_at_ms: number | null;
+  server_now_ms: number;
 }
 
 export interface RoomStateMessage {
@@ -146,6 +179,76 @@ export interface SettingsUpdatedMessage {
   payload: RoomSettings;
 }
 
+export interface GameStartedPayload {
+  total_rounds: number;
+}
+
+export interface GameStartedMessage {
+  type: "game_started";
+  payload: GameStartedPayload;
+}
+
+export interface ChooseWordPayload {
+  choices: string[];
+  ends_at_ms: number;
+  server_now_ms: number;
+}
+
+export interface ChooseWordMessage {
+  type: "choose_word";
+  payload: ChooseWordPayload;
+}
+
+export interface TurnStartedPayload {
+  round: number;
+  total_rounds: number;
+  drawer_sid: string;
+  pattern: string;
+  ends_at_ms: number;
+  server_now_ms: number;
+}
+
+export interface TurnStartedMessage {
+  type: "turn_started";
+  payload: TurnStartedPayload;
+}
+
+export interface YourWordPayload {
+  word: string;
+}
+
+export interface YourWordMessage {
+  type: "your_word";
+  payload: YourWordPayload;
+}
+
+export interface TurnEndedPayload {
+  word: string | null;
+  deltas: Record<string, number>;
+  scores: Record<string, number>;
+}
+
+export interface TurnEndedMessage {
+  type: "turn_ended";
+  payload: TurnEndedPayload;
+}
+
+export interface RankingEntry {
+  sid: string;
+  nickname: string;
+  score: number;
+  rank: number;
+}
+
+export interface GameEndedPayload {
+  ranking: RankingEntry[];
+}
+
+export interface GameEndedMessage {
+  type: "game_ended";
+  payload: GameEndedPayload;
+}
+
 export type ServerMessage =
   | PingMessage
   | HelloOkMessage
@@ -155,7 +258,13 @@ export type ServerMessage =
   | PlayerLeftMessage
   | PlayerKickedMessage
   | HostChangedMessage
-  | SettingsUpdatedMessage;
+  | SettingsUpdatedMessage
+  | GameStartedMessage
+  | ChooseWordMessage
+  | TurnStartedMessage
+  | YourWordMessage
+  | TurnEndedMessage
+  | GameEndedMessage;
 
 export type ServerMessageType = ServerMessage["type"];
 
@@ -169,14 +278,31 @@ export interface ServerPayloadMap {
   player_kicked: PlayerKickedPayload;
   host_changed: HostChangedPayload;
   settings_updated: RoomSettings;
+  game_started: GameStartedPayload;
+  choose_word: ChooseWordPayload;
+  turn_started: TurnStartedPayload;
+  your_word: YourWordPayload;
+  turn_ended: TurnEndedPayload;
+  game_ended: GameEndedPayload;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value);
+}
+
 function isEmptyPayload(value: unknown): value is EmptyPayload {
   return isRecord(value) && Object.keys(value).length === 0;
+}
+
+function isRoomPhase(value: unknown): value is RoomPhase {
+  return (
+    typeof value === "string" &&
+    (ROOM_PHASES as readonly string[]).includes(value)
+  );
 }
 
 function parseRoomPlayer(value: unknown): RoomPlayer | null {
@@ -187,8 +313,7 @@ function parseRoomPlayer(value: unknown): RoomPlayer | null {
   if (
     typeof sid !== "string" ||
     typeof nickname !== "string" ||
-    typeof score !== "number" ||
-    !Number.isFinite(score) ||
+    !isInteger(score) ||
     typeof connected !== "boolean"
   ) {
     return null;
@@ -217,31 +342,98 @@ function parseRoomSettings(value: unknown): RoomSettings | null {
   }
   const { max_players, rounds, draw_time } = value;
   if (
-    typeof max_players !== "number" ||
-    !Number.isInteger(max_players) ||
-    typeof rounds !== "number" ||
-    !Number.isInteger(rounds) ||
-    typeof draw_time !== "number" ||
-    !Number.isInteger(draw_time)
+    !isInteger(max_players) ||
+    !isInteger(rounds) ||
+    !isInteger(draw_time)
   ) {
     return null;
   }
   return { max_players, rounds, draw_time };
 }
 
-function parseRoomStatePayload(value: Record<string, unknown>): RoomStatePayload | null {
-  const { code, host_sid, phase, max_players, settings, players, you } = value;
+function parseScoreMap(value: unknown): Record<string, number> | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const scores: Record<string, number> = {};
+  for (const [sid, score] of Object.entries(value)) {
+    if (!isInteger(score)) {
+      return null;
+    }
+    scores[sid] = score;
+  }
+  return scores;
+}
+
+function parseStringArray(value: unknown): string[] | null {
+  if (!Array.isArray(value)) {
+    return null;
+  }
+  if (!value.every((item): item is string => typeof item === "string")) {
+    return null;
+  }
+  return [...value];
+}
+
+function parseNullableInteger(value: unknown): number | null | undefined {
+  if (value === null) {
+    return null;
+  }
+  return isInteger(value) ? value : undefined;
+}
+
+function parseNullableString(value: unknown): string | null | undefined {
+  if (value === null) {
+    return null;
+  }
+  return typeof value === "string" ? value : undefined;
+}
+
+function parseRoomStatePayload(
+  value: Record<string, unknown>
+): RoomStatePayload | null {
+  const {
+    code,
+    host_sid,
+    phase,
+    max_players,
+    settings,
+    players,
+    you,
+    round,
+    total_rounds,
+    drawer_sid,
+    pattern,
+    word,
+    scores,
+    ends_at_ms,
+    server_now_ms,
+  } = value;
   const parsedPlayers = parseRoomPlayers(players);
   const parsedSettings = parseRoomSettings(settings);
+  const parsedScores = parseScoreMap(scores);
+  const parsedRound = parseNullableInteger(round);
+  const parsedTotalRounds = parseNullableInteger(total_rounds);
+  const parsedDrawerSid = parseNullableString(drawer_sid);
+  const parsedPattern = parseNullableString(pattern);
+  const parsedWord = parseNullableString(word);
+  const parsedEndsAt = parseNullableInteger(ends_at_ms);
   if (
     typeof code !== "string" ||
     typeof host_sid !== "string" ||
-    typeof phase !== "string" ||
-    typeof max_players !== "number" ||
-    !Number.isFinite(max_players) ||
+    !isRoomPhase(phase) ||
+    !isInteger(max_players) ||
     parsedSettings === null ||
     parsedPlayers === null ||
-    typeof you !== "string"
+    typeof you !== "string" ||
+    parsedRound === undefined ||
+    parsedTotalRounds === undefined ||
+    parsedDrawerSid === undefined ||
+    parsedPattern === undefined ||
+    parsedWord === undefined ||
+    parsedScores === null ||
+    parsedEndsAt === undefined ||
+    !isInteger(server_now_ms)
   ) {
     return null;
   }
@@ -253,7 +445,31 @@ function parseRoomStatePayload(value: Record<string, unknown>): RoomStatePayload
     settings: parsedSettings,
     players: parsedPlayers,
     you,
+    round: parsedRound,
+    total_rounds: parsedTotalRounds,
+    drawer_sid: parsedDrawerSid,
+    pattern: parsedPattern,
+    word: parsedWord,
+    scores: parsedScores,
+    ends_at_ms: parsedEndsAt,
+    server_now_ms,
   };
+}
+
+function parseRankingEntry(value: unknown): RankingEntry | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const { sid, nickname, score, rank } = value;
+  if (
+    typeof sid !== "string" ||
+    typeof nickname !== "string" ||
+    !isInteger(score) ||
+    !isInteger(rank)
+  ) {
+    return null;
+  }
+  return { sid, nickname, score, rank };
 }
 
 export function parseServerMessage(raw: string): ServerMessage | null {
@@ -341,6 +557,86 @@ export function parseServerMessage(raw: string): ServerMessage | null {
         return null;
       }
       return { type, payload: settings };
+    }
+    case "game_started": {
+      if (!isInteger(payload.total_rounds)) {
+        return null;
+      }
+      return { type, payload: { total_rounds: payload.total_rounds } };
+    }
+    case "choose_word": {
+      const choices = parseStringArray(payload.choices);
+      if (
+        choices === null ||
+        !isInteger(payload.ends_at_ms) ||
+        !isInteger(payload.server_now_ms)
+      ) {
+        return null;
+      }
+      return {
+        type,
+        payload: {
+          choices,
+          ends_at_ms: payload.ends_at_ms,
+          server_now_ms: payload.server_now_ms,
+        },
+      };
+    }
+    case "turn_started": {
+      if (
+        !isInteger(payload.round) ||
+        !isInteger(payload.total_rounds) ||
+        typeof payload.drawer_sid !== "string" ||
+        typeof payload.pattern !== "string" ||
+        !isInteger(payload.ends_at_ms) ||
+        !isInteger(payload.server_now_ms)
+      ) {
+        return null;
+      }
+      return {
+        type,
+        payload: {
+          round: payload.round,
+          total_rounds: payload.total_rounds,
+          drawer_sid: payload.drawer_sid,
+          pattern: payload.pattern,
+          ends_at_ms: payload.ends_at_ms,
+          server_now_ms: payload.server_now_ms,
+        },
+      };
+    }
+    case "your_word":
+      if (typeof payload.word !== "string") {
+        return null;
+      }
+      return { type, payload: { word: payload.word } };
+    case "turn_ended": {
+      const parsedWord =
+        payload.word === null
+          ? null
+          : typeof payload.word === "string"
+            ? payload.word
+            : undefined;
+      const deltas = parseScoreMap(payload.deltas);
+      const scores = parseScoreMap(payload.scores);
+      if (parsedWord === undefined || deltas === null || scores === null) {
+        return null;
+      }
+      return { type, payload: { word: parsedWord, deltas, scores } };
+    }
+    case "game_ended": {
+      if (!Array.isArray(payload.ranking)) {
+        return null;
+      }
+      const ranking: RankingEntry[] = [];
+      for (const entry of payload.ranking) {
+        const parsed = parseRankingEntry(entry);
+        if (parsed === null) {
+          return null;
+        }
+        ranking.push(parsed);
+      }
+      return { type, payload: { ranking } };
     }
     default:
       return null;

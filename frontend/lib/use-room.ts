@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type {
   ClientMessage,
+  RoomPhase,
   RoomStatePayload,
   SettingsPatch,
 } from "@/lib/messages";
@@ -58,7 +59,6 @@ const START_ERROR_CODES = new Set([
   "not_host",
   "not_enough_players",
   "wrong_phase",
-  "game_not_available",
   "internal_error",
 ]);
 
@@ -222,6 +222,10 @@ export function useRoom(code: string | null): RoomConnectionState {
                   member.sid === player.sid ? player : member
                 )
               : [...current.room.players, player],
+            scores: {
+              ...current.room.scores,
+              [player.sid]: player.score,
+            },
           },
         };
       });
@@ -231,6 +235,8 @@ export function useRoom(code: string | null): RoomConnectionState {
         if (current.room === null) {
           return current;
         }
+        const scores = { ...current.room.scores };
+        delete scores[sid];
         return {
           ...current,
           room: {
@@ -238,6 +244,7 @@ export function useRoom(code: string | null): RoomConnectionState {
             players: current.room.players.filter(
               (member) => member.sid !== sid
             ),
+            scores,
           },
         };
       });
@@ -278,6 +285,36 @@ export function useRoom(code: string | null): RoomConnectionState {
         { ok: true }
       );
     });
+    const updatePhase = (phase: RoomPhase) => {
+      apply((current) => {
+        if (current.room === null || current.room.phase === phase) {
+          return current;
+        }
+        return {
+          ...current,
+          room: { ...current.room, phase },
+        };
+      });
+    };
+    const offGameStarted = socket.on("game_started", () => {
+      updatePhase("choosing_word");
+      settlePending(
+        (action) => action.kind === "start",
+        { ok: true }
+      );
+    });
+    const offChooseWord = socket.on("choose_word", () => {
+      updatePhase("choosing_word");
+    });
+    const offTurnStarted = socket.on("turn_started", () => {
+      updatePhase("drawing");
+    });
+    const offTurnEnded = socket.on("turn_ended", () => {
+      updatePhase("turn_end");
+    });
+    const offGameEnded = socket.on("game_ended", () => {
+      updatePhase("game_end");
+    });
 
     return () => {
       active = false;
@@ -290,6 +327,11 @@ export function useRoom(code: string | null): RoomConnectionState {
       offPlayerKicked();
       offHostChanged();
       offSettingsUpdated();
+      offGameStarted();
+      offChooseWord();
+      offTurnStarted();
+      offTurnEnded();
+      offGameEnded();
       if (socketRef.current === socket) {
         socketRef.current = null;
       }

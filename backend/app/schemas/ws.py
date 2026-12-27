@@ -67,12 +67,26 @@ class KickPlayerMessage(BaseModel):
     payload: KickPlayerPayload
 
 
+class PickWordPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    index: int = Field(strict=True)
+
+
+class PickWordMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["pick_word"] = "pick_word"
+    payload: PickWordPayload
+
+
 ClientMessage = Annotated[
     HelloMessage
     | PongMessage
     | UpdateSettingsMessage
     | StartGameMessage
-    | KickPlayerMessage,
+    | KickPlayerMessage
+    | PickWordMessage,
     Field(discriminator="type"),
 ]
 
@@ -124,6 +138,14 @@ class RoomStatePayload(BaseModel):
     settings: RoomSettingsPayload
     players: list[PlayerPayload]
     you: str
+    round: int | None = None
+    total_rounds: int | None = None
+    drawer_sid: str | None = None
+    pattern: str | None = None
+    word: str | None = None
+    scores: dict[str, int] = Field(default_factory=dict)
+    ends_at_ms: int | None = None
+    server_now_ms: int
 
 
 class RoomStateMessage(BaseModel):
@@ -168,6 +190,76 @@ class SettingsUpdatedMessage(BaseModel):
     payload: RoomSettingsPayload
 
 
+class GameStartedPayload(BaseModel):
+    total_rounds: int
+
+
+class GameStartedMessage(BaseModel):
+    type: Literal["game_started"] = "game_started"
+    payload: GameStartedPayload
+
+
+class ChooseWordPayload(BaseModel):
+    choices: list[str]
+    ends_at_ms: int
+    server_now_ms: int
+
+
+class ChooseWordMessage(BaseModel):
+    type: Literal["choose_word"] = "choose_word"
+    payload: ChooseWordPayload
+
+
+class TurnStartedPayload(BaseModel):
+    round: int
+    total_rounds: int
+    drawer_sid: str
+    pattern: str
+    ends_at_ms: int
+    server_now_ms: int
+
+
+class TurnStartedMessage(BaseModel):
+    type: Literal["turn_started"] = "turn_started"
+    payload: TurnStartedPayload
+
+
+class YourWordPayload(BaseModel):
+    word: str
+
+
+class YourWordMessage(BaseModel):
+    type: Literal["your_word"] = "your_word"
+    payload: YourWordPayload
+
+
+class TurnEndedPayload(BaseModel):
+    word: str | None
+    deltas: dict[str, int]
+    scores: dict[str, int]
+
+
+class TurnEndedMessage(BaseModel):
+    type: Literal["turn_ended"] = "turn_ended"
+    payload: TurnEndedPayload
+
+
+class RankingEntryPayload(BaseModel):
+    sid: str
+    nickname: str
+    score: int
+    rank: int
+
+
+class GameEndedPayload(BaseModel):
+    ranking: list[RankingEntryPayload]
+
+
+class GameEndedMessage(BaseModel):
+    type: Literal["game_ended"] = "game_ended"
+    payload: GameEndedPayload
+
+
 ServerMessage = (
     PingMessage
     | HelloOkMessage
@@ -178,10 +270,23 @@ ServerMessage = (
     | PlayerKickedMessage
     | HostChangedMessage
     | SettingsUpdatedMessage
+    | GameStartedMessage
+    | ChooseWordMessage
+    | TurnStartedMessage
+    | YourWordMessage
+    | TurnEndedMessage
+    | GameEndedMessage
 )
 
 CLIENT_MESSAGE_TYPES = frozenset(
-    {"hello", "pong", "update_settings", "start_game", "kick_player"}
+    {
+        "hello",
+        "pong",
+        "update_settings",
+        "start_game",
+        "kick_player",
+        "pick_word",
+    }
 )
 _CLIENT_MESSAGE_ADAPTER: TypeAdapter[ClientMessage] = TypeAdapter(ClientMessage)
 

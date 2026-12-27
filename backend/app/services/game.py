@@ -1,0 +1,247 @@
+import random
+from collections.abc import Callable
+from datetime import datetime
+
+from app.core.errors import RoomNotFoundError
+from app.game import engine
+from app.game.events import (
+    SCOPE_ALL,
+    SCOPE_DRAWER,
+    SCOPE_GUESSERS,
+    ChooseWordPayload,
+    Event,
+    GameEndedPayload,
+    GameStartedPayload,
+    TurnEndedPayload,
+    TurnStartedPayload,
+    YourWordPayload,
+)
+from app.game.lobby import validate_start_game
+from app.game.models import Player, Room
+from app.game.state import PHASE_LOBBY
+from app.schemas.ws import (
+    ChooseWordMessage,
+    GameEndedMessage,
+    GameStartedMessage,
+    RankingEntryPayload,
+    RoomStateMessage,
+    ServerMessage,
+    TurnEndedMessage,
+    TurnStartedMessage,
+    YourWordMessage,
+)
+from app.schemas.ws import ChooseWordPayload as ChooseWordSchemaPayload
+from app.schemas.ws import GameEndedPayload as GameEndedSchemaPayload
+from app.schemas.ws import GameStartedPayload as GameStartedSchemaPayload
+from app.schemas.ws import TurnEndedPayload as TurnEndedSchemaPayload
+from app.schemas.ws import TurnStartedPayload as TurnStartedSchemaPayload
+from app.schemas.ws import YourWordPayload as YourWordSchemaPayload
+from app.services.game_runner import Clock, GameRunner, utc_now
+from app.services.snapshots import build_room_state
+from app.store.base import RoomStore
+from app.ws.manager import ConnectionManager
+
+
+def _to_server_message(event: Event) -> ServerMessage:
+    payload = event.payload
+    if event.type == "game_started":
+        assert isinstance(payload, GameStartedPayload)
+        return GameStartedMessage(
+            payload=GameStartedSchemaPayload(total_rounds=payload.total_rounds)
+        )
+    if event.type == "choose_word":
+        assert isinstance(payload, ChooseWordPayload)
+        return ChooseWordMessage(
+            payload=ChooseWordSchemaPayload(
+                choices=list(payload.choices),
+                ends_at_ms=payload.ends_at_ms,
+                server_now_ms=payload.server_now_ms,
+            )
+        )
+    if event.type == "turn_started":
+        assert isinstance(payload, TurnStartedPayload)
+        return TurnStartedMessage(
+            payload=TurnStartedSchemaPayload(
+                round=payload.round,
+                total_rounds=payload.total_rounds,
+                drawer_sid=payload.drawer_sid,
+                pattern=payload.pattern,
+                ends_at_ms=payload.ends_at_ms,
+                server_now_ms=payload.server_now_ms,
+            )
+        )
+    if event.type == "your_word":
+        assert isinstance(payload, YourWordPayload)
+        return YourWordMessage(payload=YourWordSchemaPayload(word=payload.word))
+    if event.type == "turn_ended":
+        assert isinstance(payload, TurnEndedPayload)
+        return TurnEndedMessage(
+            payload=TurnEndedSchemaPayload(
+                word=payload.word,
+                deltas=dict(payload.deltas),
+                scores=dict(payload.scores),
+            )
+        )
+    if event.type == "game_ended":
+        assert isinstance(payload, GameEndedPayload)
+        return GameEndedMessage(
+            payload=GameEndedSchemaPayload(
+                ranking=[
+                    RankingEntryPayload(
+                        sid=entry.sid,
+                        nickname=entry.nickname,
+                        score=entry.score,
+                        rank=entry.rank,
+                    )
+                    for entry in payload.ranking
+                ]
+            )
+        )
+    raise ValueError(f"Unknown server event type: {event.type}")
+
+
+class GameService:
+    """Coordinates pure game rules, per-room timers, and event delivery."""
+
+    def __init__(
+        self,
+        store: RoomStore,
+        manager: ConnectionManager,
+        *,
+        now: Clock = utc_now,
+        rng_factory: Callable[[], random.Random] = random.Random,
+    ) -> None:
+        self._store = store
+        self._manager = manager
+        self._now = now
+        self._rng = rng_factory()
+        self._runners: dict[str, GameRunner] = {}
+
+    async def close(self) -> None:
+        runners = list(self._runners.values())
+        self._runners.clear()
+        for runner in runners:
+            await runner.cancel_all()
+
+    async def close_room(self, room_code: str) -> None:
+        runner = self._runners.pop(room_code, None)
+        if runner is not None:
+            await runner.cancel_all()
+
+    def get_runner(self, room_code: str) -> GameRunner | None:
+        return self._runners.get(room_code)
+
+    def _runner_for(self, room_code: str) -> GameRunner:
+        runner = self._runners.get(room_code)
+        if runner is None:
+            runner = GameRunner(room_code, self._store, now=self._now)
+            self._runners[room_code] = runner
+        return runner
+
+    def _sync_runner_locked(self, room: Room) -> None:
+        runner = self._runners.get(room.code)
+        game = room.game
+        if room.phase == PHASE_LOBBY or game is None or game.phase_deadline is None:
+            if runner is not None:
+                runner.cancel_phase()
+            return
+        if runner is None:
+            runner = self._runner_for(room.code)
+        room_code = room.code
+        runner.schedule(
+            game.phase_deadline,
+            lambda: self._handle_phase_deadline(room_code),
+        )
+
+    async def _handle_phase_deadline(self, room_code: str) -> None:
+        room = await self._store.get(room_code)
+        if room is None or room.game is None or room.phase == PHASE_LOBBY:
+            return
+        now = self._now()
+        events = engine.advance(room, now, self._rng)
+        self._sync_runner_locked(room)
+        await self._dispatch_locked(room, events, now)
+
+    async def _dispatch_locked(
+        self, room: Room, events: list[Event], now: datetime | None = None
+    ) -> None:
+        for event in events:
+            if event.type == "room_state":
+                snapshot_now = now if now is not None else self._now()
+                for sid in list(room.players):
+                    await self._manager.send_to_room(
+                        room.code,
+                        sid,
+                        RoomStateMessage(
+                            payload=build_room_state(room, sid, snapshot_now)
+                        ),
+                    )
+                continue
+            message = _to_server_message(event)
+            if event.scope == SCOPE_ALL:
+                await self._manager.broadcast(room.code, message)
+            elif event.scope == SCOPE_DRAWER:
+                if room.game is not None:
+                    await self._manager.send_to_room(
+                        room.code, room.game.drawer_sid, message
+                    )
+            elif event.scope == SCOPE_GUESSERS:
+                if room.game is not None:
+                    for sid in list(room.players):
+                        if sid != room.game.drawer_sid:
+                            await self._manager.send_to_room(room.code, sid, message)
+            elif event.scope.startswith("sid:"):
+                await self._manager.send_to_room(room.code, event.scope[4:], message)
+
+    async def send_events(self, room_code: str, events: list[Event]) -> None:
+        if not events:
+            return
+        try:
+            async with self._store.lock(room_code):
+                room = await self._store.get(room_code)
+                if room is None:
+                    return
+                await self._dispatch_locked(room, events)
+        except KeyError:
+            return
+
+    async def start_game(self, room_code: str, actor_sid: str) -> None:
+        try:
+            async with self._store.lock(room_code):
+                room = await self._store.get(room_code)
+                if room is None:
+                    raise RoomNotFoundError()
+                validate_start_game(room, actor_sid)
+                now = self._now()
+                events = engine.start_game(room, now, self._rng)
+                self._sync_runner_locked(room)
+                await self._dispatch_locked(room, events, now)
+        except KeyError as exc:
+            raise RoomNotFoundError() from exc
+
+    async def pick_word(self, room_code: str, actor_sid: str, index: int) -> None:
+        try:
+            async with self._store.lock(room_code):
+                room = await self._store.get(room_code)
+                if room is None:
+                    raise RoomNotFoundError()
+                now = self._now()
+                events = engine.pick_word(room, actor_sid, index, now, self._rng)
+                self._sync_runner_locked(room)
+                await self._dispatch_locked(room, events, now)
+        except KeyError as exc:
+            raise RoomNotFoundError() from exc
+
+    def on_player_joined_locked(self, room: Room, player: Player) -> None:
+        engine.handle_player_joined(room, player)
+
+    def on_player_left_locked(self, room: Room, sid: str) -> list[Event]:
+        events = engine.handle_player_left(room, sid, self._now())
+        self._sync_runner_locked(room)
+        return events
+
+    def on_room_empty_locked(self, room: Room) -> None:
+        engine.reset_to_lobby(room)
+        runner = self._runners.get(room.code)
+        if runner is not None:
+            runner.cancel_phase()

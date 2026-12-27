@@ -1,7 +1,7 @@
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import TypeVar, cast
+from typing import TYPE_CHECKING, TypeVar, cast
 
 from fastapi import WebSocket
 from pydantic import BaseModel
@@ -17,6 +17,9 @@ from app.schemas.ws import (
 from app.services.rooms import RoomsService
 from app.store.base import RoomStore
 from app.ws.manager import ConnectionManager
+
+if TYPE_CHECKING:
+    from app.services.game import GameService
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +37,7 @@ class HandlerContext:
     manager: ConnectionManager
     websocket: WebSocket
     rooms_service: RoomsService
+    game_service: "GameService"
 
     async def reply(self, message: ServerMessage) -> None:
         await self.websocket.send_text(encode_server_message(message))

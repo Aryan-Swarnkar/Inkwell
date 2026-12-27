@@ -78,6 +78,12 @@ class ConnectionManager:
                 sent += 1
         return sent
 
+    async def send_to_room(self, room: str, sid: str, message: ServerMessage) -> bool:
+        websocket = self._connections.get(room, {}).get(sid)
+        if websocket is None:
+            return False
+        return await self._send(room, sid, websocket, encode_server_message(message))
+
     async def broadcast(
         self,
         room: str,

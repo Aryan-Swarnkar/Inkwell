@@ -205,7 +205,7 @@ def test_kick_self_and_unknown_target_errors(app: FastAPI, client: TestClient) -
             assert host.receive_json()["type"] == "hello_ok"
 
 
-def test_start_game_validates_then_returns_game_not_available(
+def test_start_game_validates_host_count_and_wrong_phase(
     app: FastAPI, client: TestClient
 ) -> None:
     _insert_room(client, app)
@@ -232,10 +232,15 @@ def test_start_game_validates_then_returns_game_not_available(
             assert non_host_error["payload"]["code"] == "not_host"
 
             _send(host, "start_game", {})
-            stub_error = host.receive_json()
-            assert stub_error["type"] == "error"
-            assert stub_error["payload"]["code"] == "game_not_available"
-            assert _get_room(client, app).phase == "lobby"
+            assert host.receive_json()["type"] == "game_started"
+            assert second.receive_json()["type"] == "game_started"
+            assert host.receive_json()["type"] == "choose_word"
+            assert _get_room(client, app).phase == "choosing_word"
+
+            _send(host, "start_game", {})
+            wrong_phase = host.receive_json()
+            assert wrong_phase["type"] == "error"
+            assert wrong_phase["payload"]["code"] == "wrong_phase"
 
 
 def test_invalid_kick_and_start_payloads_return_invalid_message(

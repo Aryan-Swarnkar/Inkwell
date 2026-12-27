@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from app.game.settings import RoomSettings
+from app.game.state import GameState
 
 
 def _utc_now() -> datetime:
@@ -28,3 +29,4 @@ class Room:
     settings: RoomSettings = field(default_factory=RoomSettings)
     kicked_sids: set[str] = field(default_factory=set)
     created_at: datetime = field(default_factory=_utc_now)
+    game: GameState | None = None

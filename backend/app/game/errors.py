@@ -1,0 +1,31 @@
+class GameRuleError(Exception):
+    """Base domain error for rejected game actions."""
+
+    code: str = "game_error"
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
+
+
+class WrongPhaseError(GameRuleError):
+    code = "wrong_phase"
+
+    def __init__(
+        self, message: str = "That action is not allowed in this phase."
+    ) -> None:
+        super().__init__(message)
+
+
+class NotDrawerError(GameRuleError):
+    code = "not_drawer"
+
+    def __init__(self, message: str = "Only the drawer can do that.") -> None:
+        super().__init__(message)
+
+
+class InvalidChoiceError(GameRuleError):
+    code = "invalid_choice"
+
+    def __init__(self, message: str = "Choose one of the offered words.") -> None:
+        super().__init__(message)

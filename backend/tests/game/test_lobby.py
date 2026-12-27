@@ -2,8 +2,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from app.game.errors import WrongPhaseError
 from app.game.lobby import (
-    GameNotAvailableError,
     InvalidKickTargetError,
     LobbyNotHostError,
     NotEnoughPlayersError,
@@ -74,5 +74,10 @@ def test_kick_player_records_kicked_sid_and_removes_player() -> None:
     assert room.kicked_sids == {"guest"}
 
 
-def test_game_not_available_error_code() -> None:
-    assert GameNotAvailableError().code == "game_not_available"
+def test_validate_start_game_rejects_non_lobby_phase() -> None:
+    room = _room_with_players("host", "guest")
+    room.phase = "drawing"
+
+    with pytest.raises(WrongPhaseError) as exc_info:
+        validate_start_game(room, "host")
+    assert exc_info.value.code == "wrong_phase"

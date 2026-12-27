@@ -85,6 +85,7 @@ async def room_socket(websocket: WebSocket, code: str) -> None:
     settings: Settings = websocket.app.state.settings
     store: RoomStore = websocket.app.state.room_store
     rooms_service: RoomsService = websocket.app.state.rooms_service
+    game_service = websocket.app.state.game_service
     manager: ConnectionManager = websocket.app.state.connection_manager
     room_code = normalize_code(code)
 
@@ -137,6 +138,7 @@ async def room_socket(websocket: WebSocket, code: str) -> None:
             manager=manager,
             websocket=websocket,
             rooms_service=rooms_service,
+            game_service=game_service,
         )
         if not await _send_message(
             websocket, RoomStateMessage(payload=join_outcome.room_state)
@@ -291,3 +293,5 @@ async def room_socket(websocket: WebSocket, code: str) -> None:
                             )
                         ),
                     )
+                if leave_outcome.game_events:
+                    await game_service.send_events(room_code, leave_outcome.game_events)

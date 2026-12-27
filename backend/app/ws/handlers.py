@@ -1,3 +1,4 @@
+from app.game.errors import GameRuleError
 from app.game.lobby import LobbyActionError
 from app.game.settings import SettingsUpdateError
 from app.schemas.ws import (
@@ -7,16 +8,21 @@ from app.schemas.ws import (
     HelloOkMessage,
     HelloOkPayload,
     KickPlayerPayload,
+    PickWordPayload,
     PlayerKickedMessage,
     PlayerKickedPayload,
     PlayerLeftMessage,
     PlayerLeftPayload,
-    RoomSettingsPayload,
     SettingsUpdatedMessage,
     UpdateSettingsPayload,
 )
+from app.services.snapshots import settings_payload
 from app.ws.close_codes import WS_CLOSE_KICKED
 from app.ws.router import HandlerContext, register_handler
+
+
+async def _reply_error(ctx: HandlerContext, code: str, message: str) -> None:
+    await ctx.reply(ErrorMessage(payload=ErrorPayload(code=code, message=message)))
 
 
 @register_handler("hello")
@@ -47,31 +53,23 @@ async def handle_update_settings(
             ctx.room, ctx.identity.sid, patch
         )
     except SettingsUpdateError as exc:
-        await ctx.reply(
-            ErrorMessage(payload=ErrorPayload(code=exc.code, message=exc.message))
-        )
+        await _reply_error(ctx, exc.code, exc.message)
         return
 
     await ctx.manager.broadcast(
         ctx.room,
-        SettingsUpdatedMessage(
-            payload=RoomSettingsPayload(
-                max_players=updated.max_players,
-                rounds=updated.rounds,
-                draw_time=updated.draw_time,
-            )
-        ),
+        SettingsUpdatedMessage(payload=settings_payload(updated)),
     )
 
 
 @register_handler("kick_player")
 async def handle_kick_player(ctx: HandlerContext, payload: KickPlayerPayload) -> None:
     try:
-        await ctx.rooms_service.kick_player(ctx.room, ctx.identity.sid, payload.sid)
-    except LobbyActionError as exc:
-        await ctx.reply(
-            ErrorMessage(payload=ErrorPayload(code=exc.code, message=exc.message))
+        game_events = await ctx.rooms_service.kick_player(
+            ctx.room, ctx.identity.sid, payload.sid
         )
+    except LobbyActionError as exc:
+        await _reply_error(ctx, exc.code, exc.message)
         return
 
     await ctx.manager.close(ctx.room, payload.sid, WS_CLOSE_KICKED)
@@ -82,14 +80,20 @@ async def handle_kick_player(ctx: HandlerContext, payload: KickPlayerPayload) ->
     # Roster updates use player_left; this sender-only acknowledgement confirms
     # the moderation action itself committed rather than a concurrent departure.
     await ctx.reply(PlayerKickedMessage(payload=PlayerKickedPayload(sid=payload.sid)))
+    await ctx.game_service.send_events(ctx.room, game_events)
 
 
 @register_handler("start_game")
 async def handle_start_game(ctx: HandlerContext, _payload: EmptyPayload) -> None:
     try:
-        await ctx.rooms_service.start_game(ctx.room, ctx.identity.sid)
-    except LobbyActionError as exc:
-        await ctx.reply(
-            ErrorMessage(payload=ErrorPayload(code=exc.code, message=exc.message))
-        )
-        return
+        await ctx.game_service.start_game(ctx.room, ctx.identity.sid)
+    except (LobbyActionError, GameRuleError) as exc:
+        await _reply_error(ctx, exc.code, exc.message)
+
+
+@register_handler("pick_word")
+async def handle_pick_word(ctx: HandlerContext, payload: PickWordPayload) -> None:
+    try:
+        await ctx.game_service.pick_word(ctx.room, ctx.identity.sid, payload.index)
+    except GameRuleError as exc:
+        await _reply_error(ctx, exc.code, exc.message)

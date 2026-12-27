@@ -19,13 +19,16 @@ from app.core.db import (
     create_session_factory,
 )
 from app.core.errors import AppError, DatabaseUnavailableError
+from app.game.words import set_builtin_words
 from app.schemas.common import (
     ErrorDetail,
     ErrorResponse,
     HealthData,
     HealthResponse,
 )
+from app.services.game import GameService
 from app.services.rooms import RoomsService
+from app.services.word_bank import load_builtin_words
 from app.store import InMemoryRoomStore
 from app.ws.endpoint import router as ws_router
 from app.ws.manager import ConnectionManager
@@ -43,6 +46,7 @@ HTTP_ERROR_CODES = {
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     yield
+    await app.state.game_service.close()
     await app.state.room_store.close()
     engine: AsyncEngine = app.state.engine
     await engine.dispose()
@@ -105,9 +109,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = resolved
     app.state.engine = engine
     app.state.session_factory = create_session_factory(engine)
+    set_builtin_words(load_builtin_words())
     app.state.room_store = InMemoryRoomStore()
-    app.state.rooms_service = RoomsService(app.state.room_store, resolved)
     app.state.connection_manager = ConnectionManager()
+    app.state.game_service = GameService(
+        app.state.room_store, app.state.connection_manager
+    )
+    app.state.rooms_service = RoomsService(
+        app.state.room_store, resolved, app.state.game_service
+    )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=resolved.allowed_origins_list,

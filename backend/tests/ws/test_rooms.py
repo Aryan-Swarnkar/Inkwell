@@ -14,6 +14,7 @@ from app.game.settings import RoomSettings
 from app.main import create_app
 from app.ws.close_codes import WS_CLOSE_REPLACED, WS_CLOSE_ROOM_FULL
 from tests.conftest import TEST_SESSION_SECRET
+from tests.ws.helpers import assert_lobby_room_state
 
 ROOM_CODE = "ABC234"
 TEST_ORIGIN = "http://localhost:3000"
@@ -73,44 +74,28 @@ def test_players_join_and_leave_live(app: FastAPI, client: TestClient) -> None:
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE.lower()}", headers=first_headers
     ) as first:
-        assert first.receive_json() == {
-            "type": "room_state",
-            "payload": {
-                "code": ROOM_CODE,
-                "host_sid": "sid-1",
-                "phase": "lobby",
-                "max_players": 8,
-                "settings": {
-                    "max_players": 8,
-                    "rounds": 3,
-                    "draw_time": 80,
-                },
-                "players": [_player("sid-1", "Pencil Pete")],
-                "you": "sid-1",
-            },
-        }
+        first_state = first.receive_json()
+        assert_lobby_room_state(
+            first_state,
+            code=ROOM_CODE,
+            host_sid="sid-1",
+            players=[_player("sid-1", "Pencil Pete")],
+            you="sid-1",
+        )
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=second_headers
         ) as second:
-            assert second.receive_json() == {
-                "type": "room_state",
-                "payload": {
-                    "code": ROOM_CODE,
-                    "host_sid": "sid-1",
-                    "phase": "lobby",
-                    "max_players": 8,
-                    "settings": {
-                        "max_players": 8,
-                        "rounds": 3,
-                        "draw_time": 80,
-                    },
-                    "players": [
-                        _player("sid-1", "Pencil Pete"),
-                        _player("sid-2", "Inkwell Ivy"),
-                    ],
-                    "you": "sid-2",
-                },
-            }
+            second_state = second.receive_json()
+            assert_lobby_room_state(
+                second_state,
+                code=ROOM_CODE,
+                host_sid="sid-1",
+                players=[
+                    _player("sid-1", "Pencil Pete"),
+                    _player("sid-2", "Inkwell Ivy"),
+                ],
+                you="sid-2",
+            )
             assert first.receive_json() == {
                 "type": "player_joined",
                 "payload": _player("sid-2", "Inkwell Ivy"),
