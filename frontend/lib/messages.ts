@@ -80,13 +80,23 @@ export interface PickWordMessage {
   payload: PickWordPayload;
 }
 
+export interface GuessPayload {
+  text: string;
+}
+
+export interface GuessMessage {
+  type: "guess";
+  payload: GuessPayload;
+}
+
 export type ClientMessage =
   | HelloMessage
   | PongMessage
   | UpdateSettingsMessage
   | StartGameMessage
   | KickPlayerMessage
-  | PickWordMessage;
+  | PickWordMessage
+  | GuessMessage;
 
 export interface PingMessage {
   type: "ping";
@@ -242,6 +252,37 @@ export interface RankingEntry {
   rank: number;
 }
 
+export type GuessResult = "correct" | "close" | "wrong";
+
+const GUESS_RESULTS: readonly GuessResult[] = ["correct", "close", "wrong"];
+
+export interface GuessResultPayload {
+  result: GuessResult;
+}
+
+export interface GuessResultMessage {
+  type: "guess_result";
+  payload: GuessResultPayload;
+}
+
+export interface PlayerGuessedPayload {
+  sid: string;
+}
+
+export interface PlayerGuessedMessage {
+  type: "player_guessed";
+  payload: PlayerGuessedPayload;
+}
+
+export interface ScoreUpdatePayload {
+  scores: Record<string, number>;
+}
+
+export interface ScoreUpdateMessage {
+  type: "score_update";
+  payload: ScoreUpdatePayload;
+}
+
 export interface GameEndedPayload {
   ranking: RankingEntry[];
 }
@@ -266,6 +307,9 @@ export type ServerMessage =
   | TurnStartedMessage
   | YourWordMessage
   | TurnEndedMessage
+  | GuessResultMessage
+  | PlayerGuessedMessage
+  | ScoreUpdateMessage
   | GameEndedMessage;
 
 export type ServerMessageType = ServerMessage["type"];
@@ -285,6 +329,9 @@ export interface ServerPayloadMap {
   turn_started: TurnStartedPayload;
   your_word: YourWordPayload;
   turn_ended: TurnEndedPayload;
+  guess_result: GuessResultPayload;
+  player_guessed: PlayerGuessedPayload;
+  score_update: ScoreUpdatePayload;
   game_ended: GameEndedPayload;
 }
 
@@ -304,6 +351,13 @@ function isRoomPhase(value: unknown): value is RoomPhase {
   return (
     typeof value === "string" &&
     (ROOM_PHASES as readonly string[]).includes(value)
+  );
+}
+
+function isGuessResult(value: unknown): value is GuessResult {
+  return (
+    typeof value === "string" &&
+    (GUESS_RESULTS as readonly string[]).includes(value)
   );
 }
 
@@ -634,6 +688,25 @@ export function parseServerMessage(raw: string): ServerMessage | null {
         return null;
       }
       return { type, payload: { word: parsedWord, deltas, scores } };
+    }
+    case "guess_result": {
+      if (!isGuessResult(payload.result)) {
+        return null;
+      }
+      return { type, payload: { result: payload.result } };
+    }
+    case "player_guessed": {
+      if (typeof payload.sid !== "string") {
+        return null;
+      }
+      return { type, payload: { sid: payload.sid } };
+    }
+    case "score_update": {
+      const scores = parseScoreMap(payload.scores);
+      if (scores === null) {
+        return null;
+      }
+      return { type, payload: { scores } };
     }
     case "game_ended": {
       if (!Array.isArray(payload.ranking)) {

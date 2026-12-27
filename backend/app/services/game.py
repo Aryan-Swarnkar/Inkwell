@@ -12,6 +12,9 @@ from app.game.events import (
     Event,
     GameEndedPayload,
     GameStartedPayload,
+    GuessResultPayload,
+    PlayerGuessedPayload,
+    ScoreUpdatePayload,
     TurnEndedPayload,
     TurnStartedPayload,
     YourWordPayload,
@@ -23,8 +26,11 @@ from app.schemas.ws import (
     ChooseWordMessage,
     GameEndedMessage,
     GameStartedMessage,
+    GuessResultMessage,
+    PlayerGuessedMessage,
     RankingEntryPayload,
     RoomStateMessage,
+    ScoreUpdateMessage,
     ServerMessage,
     TurnEndedMessage,
     TurnStartedMessage,
@@ -33,6 +39,9 @@ from app.schemas.ws import (
 from app.schemas.ws import ChooseWordPayload as ChooseWordSchemaPayload
 from app.schemas.ws import GameEndedPayload as GameEndedSchemaPayload
 from app.schemas.ws import GameStartedPayload as GameStartedSchemaPayload
+from app.schemas.ws import GuessResultPayload as GuessResultSchemaPayload
+from app.schemas.ws import PlayerGuessedPayload as PlayerGuessedSchemaPayload
+from app.schemas.ws import ScoreUpdatePayload as ScoreUpdateSchemaPayload
 from app.schemas.ws import TurnEndedPayload as TurnEndedSchemaPayload
 from app.schemas.ws import TurnStartedPayload as TurnStartedSchemaPayload
 from app.schemas.ws import YourWordPayload as YourWordSchemaPayload
@@ -81,6 +90,19 @@ def _to_server_message(event: Event) -> ServerMessage:
                 deltas=dict(payload.deltas),
                 scores=dict(payload.scores),
             )
+        )
+    if event.type == "guess_result":
+        assert isinstance(payload, GuessResultPayload)
+        return GuessResultMessage(
+            payload=GuessResultSchemaPayload(result=payload.result)
+        )
+    if event.type == "player_guessed":
+        assert isinstance(payload, PlayerGuessedPayload)
+        return PlayerGuessedMessage(payload=PlayerGuessedSchemaPayload(sid=payload.sid))
+    if event.type == "score_update":
+        assert isinstance(payload, ScoreUpdatePayload)
+        return ScoreUpdateMessage(
+            payload=ScoreUpdateSchemaPayload(scores=dict(payload.scores))
         )
     if event.type == "game_ended":
         assert isinstance(payload, GameEndedPayload)
@@ -227,6 +249,19 @@ class GameService:
                     raise RoomNotFoundError()
                 now = self._now()
                 events = engine.pick_word(room, actor_sid, index, now, self._rng)
+                self._sync_runner_locked(room)
+                await self._dispatch_locked(room, events, now)
+        except KeyError as exc:
+            raise RoomNotFoundError() from exc
+
+    async def guess(self, room_code: str, actor_sid: str, text: str) -> None:
+        try:
+            async with self._store.lock(room_code):
+                room = await self._store.get(room_code)
+                if room is None:
+                    raise RoomNotFoundError()
+                now = self._now()
+                events = engine.guess(room, actor_sid, text, now)
                 self._sync_runner_locked(room)
                 await self._dispatch_locked(room, events, now)
         except KeyError as exc:

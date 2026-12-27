@@ -139,6 +139,34 @@ async def test_choosing_word_timeout_auto_picks_first_choice(
 
 
 @pytest.mark.asyncio
+async def test_guess_uses_injected_clock_and_updates_scores() -> None:
+    set_builtin_words(POOL)
+    store = InMemoryRoomStore()
+    room = _room("host", "guest")
+    await store.create(room)
+    service = GameService(
+        store,
+        ConnectionManager(),
+        now=lambda: BASE,
+        rng_factory=lambda: random.Random(3),
+    )
+
+    await service.start_game(CODE, "host")
+    await service.pick_word(CODE, "host", 0)
+    assert room.game is not None
+    word = room.game.word
+    assert word is not None
+
+    await service.guess(CODE, "guest", word)
+
+    assert room.phase == "turn_end"
+    assert room.players["host"].score == 80
+    assert room.players["guest"].score == 500
+    await service.close()
+    await store.close()
+
+
+@pytest.mark.asyncio
 async def test_join_and_leave_hooks_update_game_state() -> None:
     set_builtin_words(POOL)
     store = InMemoryRoomStore()

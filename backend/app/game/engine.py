@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 
 from app.game.errors import (
     InvalidChoiceError,
+    NotAllowedError,
     NotDrawerError,
     WrongPhaseError,
 )
@@ -13,11 +14,21 @@ from app.game.events import (
     Event,
     GameEndedPayload,
     GameStartedPayload,
+    GuessResultPayload,
+    PlayerGuessedPayload,
     RankingEntry,
+    ScoreUpdatePayload,
     TurnEndedPayload,
     TurnStartedPayload,
     YourWordPayload,
+    scope_sid,
     to_ms,
+)
+from app.game.guessing import (
+    DRAWER_POINTS_PER_GUESS,
+    GUESS_CORRECT,
+    judge_guess,
+    score_guess,
 )
 from app.game.hints import build_pattern
 from app.game.lobby import NotEnoughPlayersError
@@ -273,6 +284,68 @@ def end_turn(room: Room, now: datetime) -> list[Event]:
             ),
         )
     ]
+
+
+def _guess_points(room: Room, game: GameState, now: datetime) -> int:
+    draw_time = float(room.settings.draw_time)
+    if game.turn_started_at is not None:
+        elapsed = max(0.0, (now - game.turn_started_at).total_seconds())
+        time_left = max(0.0, draw_time - elapsed)
+    elif game.phase_deadline is not None:
+        time_left = max(0.0, (game.phase_deadline - now).total_seconds())
+    else:
+        time_left = draw_time
+    return score_guess(min(time_left, draw_time), draw_time)
+
+
+def guess(
+    room: Room,
+    actor_sid: str,
+    text: str,
+    now: datetime,
+) -> list[Event]:
+    game = room.game
+    if game is None or room.phase != PHASE_DRAWING or game.word is None:
+        raise WrongPhaseError("Guesses are only accepted while someone is drawing.")
+    if actor_sid not in room.players:
+        raise NotAllowedError("Only players in the room can guess.")
+    if actor_sid == game.drawer_sid:
+        raise NotAllowedError("The drawer cannot guess.")
+    if actor_sid in game.guessed:
+        raise NotAllowedError("You already guessed this word.")
+
+    result = judge_guess(text, game.word)
+    result_event = Event(
+        scope=scope_sid(actor_sid),
+        type="guess_result",
+        payload=GuessResultPayload(result=result),
+    )
+    if result != GUESS_CORRECT:
+        return [result_event]
+
+    points = _guess_points(room, game, now)
+    game.guessed[actor_sid] = points
+    room.players[actor_sid].score += points
+    if game.drawer_sid in room.players:
+        room.players[game.drawer_sid].score += DRAWER_POINTS_PER_GUESS
+        game.drawer_points += DRAWER_POINTS_PER_GUESS
+
+    events: list[Event] = [
+        result_event,
+        Event(
+            scope=SCOPE_ALL,
+            type="player_guessed",
+            payload=PlayerGuessedPayload(sid=actor_sid),
+        ),
+        Event(
+            scope=SCOPE_ALL,
+            type="score_update",
+            payload=ScoreUpdatePayload(scores=_scores(room)),
+        ),
+    ]
+    if _everyone_guessed(room):
+        events.extend(end_turn(room, now))
+    return events
 
 
 def advance(

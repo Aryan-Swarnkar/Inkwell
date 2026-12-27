@@ -44,6 +44,9 @@ function createHandlerMap(): HandlerMap {
     turn_started: new Set(),
     your_word: new Set(),
     turn_ended: new Set(),
+    guess_result: new Set(),
+    player_guessed: new Set(),
+    score_update: new Set(),
     game_ended: new Set(),
   };
 }
@@ -197,6 +200,27 @@ export function connect(code: string): RoomSocket {
       case "turn_ended": {
         const payload = message.payload;
         for (const handler of [...handlers.turn_ended]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "guess_result": {
+        const payload = message.payload;
+        for (const handler of [...handlers.guess_result]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "player_guessed": {
+        const payload = message.payload;
+        for (const handler of [...handlers.player_guessed]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "score_update": {
+        const payload = message.payload;
+        for (const handler of [...handlers.score_update]) {
           handler(payload);
         }
         break;

@@ -82,13 +82,27 @@ class PickWordMessage(BaseModel):
     payload: PickWordPayload
 
 
+class GuessPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(max_length=100)
+
+
+class GuessMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["guess"] = "guess"
+    payload: GuessPayload
+
+
 ClientMessage = Annotated[
     HelloMessage
     | PongMessage
     | UpdateSettingsMessage
     | StartGameMessage
     | KickPlayerMessage
-    | PickWordMessage,
+    | PickWordMessage
+    | GuessMessage,
     Field(discriminator="type"),
 ]
 
@@ -248,6 +262,33 @@ class TurnEndedMessage(BaseModel):
     payload: TurnEndedPayload
 
 
+class GuessResultPayload(BaseModel):
+    result: Literal["correct", "close", "wrong"]
+
+
+class GuessResultMessage(BaseModel):
+    type: Literal["guess_result"] = "guess_result"
+    payload: GuessResultPayload
+
+
+class PlayerGuessedPayload(BaseModel):
+    sid: str
+
+
+class PlayerGuessedMessage(BaseModel):
+    type: Literal["player_guessed"] = "player_guessed"
+    payload: PlayerGuessedPayload
+
+
+class ScoreUpdatePayload(BaseModel):
+    scores: dict[str, int]
+
+
+class ScoreUpdateMessage(BaseModel):
+    type: Literal["score_update"] = "score_update"
+    payload: ScoreUpdatePayload
+
+
 class RankingEntryPayload(BaseModel):
     sid: str
     nickname: str
@@ -279,6 +320,9 @@ ServerMessage = (
     | TurnStartedMessage
     | YourWordMessage
     | TurnEndedMessage
+    | GuessResultMessage
+    | PlayerGuessedMessage
+    | ScoreUpdateMessage
     | GameEndedMessage
 )
 
@@ -290,6 +334,7 @@ CLIENT_MESSAGE_TYPES = frozenset(
         "start_game",
         "kick_player",
         "pick_word",
+        "guess",
     }
 )
 _CLIENT_MESSAGE_ADAPTER: TypeAdapter[ClientMessage] = TypeAdapter(ClientMessage)

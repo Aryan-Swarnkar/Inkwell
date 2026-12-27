@@ -312,6 +312,17 @@ export function useRoom(code: string | null): RoomConnectionState {
     const offTurnEnded = socket.on("turn_ended", () => {
       updatePhase("turn_end");
     });
+    const offScoreUpdate = socket.on("score_update", ({ scores }) => {
+      apply((current) => {
+        if (current.room === null) {
+          return current;
+        }
+        return {
+          ...current,
+          room: { ...current.room, scores },
+        };
+      });
+    });
     const offGameEnded = socket.on("game_ended", () => {
       updatePhase("game_end");
     });
@@ -331,6 +342,7 @@ export function useRoom(code: string | null): RoomConnectionState {
       offChooseWord();
       offTurnStarted();
       offTurnEnded();
+      offScoreUpdate();
       offGameEnded();
       if (socketRef.current === socket) {
         socketRef.current = null;

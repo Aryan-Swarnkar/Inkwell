@@ -147,6 +147,178 @@ def test_pick_word_errors_for_non_drawer_bad_index_and_wrong_phase(
             assert non_drawer_after["payload"]["code"] == "wrong_phase"
 
 
+def test_correct_guess_updates_both_scores_ends_turn_and_hides_word(
+    app: FastAPI, client: TestClient
+) -> None:
+    _insert_room(client, app)
+
+    with client.websocket_connect(
+        f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
+    ) as host:
+        assert host.receive_json()["type"] == "room_state"
+        with client.websocket_connect(
+            f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
+        ) as second:
+            assert second.receive_json()["type"] == "room_state"
+            assert host.receive_json()["type"] == "player_joined"
+
+            _send(
+                host,
+                "update_settings",
+                {
+                    "custom_words": ["pineapple", "banana", "cherry"],
+                    "custom_only": True,
+                },
+            )
+            settings_message = host.receive_json()
+            assert settings_message["type"] == "settings_updated"
+            assert second.receive_json()["type"] == "settings_updated"
+
+            _send(host, "start_game", {})
+            assert host.receive_json() == {
+                "type": "game_started",
+                "payload": {"total_rounds": 3},
+            }
+            guesser_traffic: list[dict[str, Any]] = [second.receive_json()]
+
+            choose = host.receive_json()
+            assert choose["type"] == "choose_word"
+            choices = choose["payload"]["choices"]
+            assert sorted(choices) == ["banana", "cherry", "pineapple"]
+            index = choices.index("pineapple")
+
+            _send(host, "pick_word", {"index": index})
+            assert host.receive_json() == {
+                "type": "your_word",
+                "payload": {"word": "pineapple"},
+            }
+            assert host.receive_json()["type"] == "turn_started"
+            guesser_traffic.append(second.receive_json())
+            assert guesser_traffic[-1]["type"] == "turn_started"
+
+            _send(second, "guess", {"text": "zzzz"})
+            wrong = second.receive_json()
+            assert wrong == {
+                "type": "guess_result",
+                "payload": {"result": "wrong"},
+            }
+            guesser_traffic.append(wrong)
+
+            _send(second, "guess", {"text": "  PINEAPPLE!  "})
+            correct = second.receive_json()
+            assert correct == {
+                "type": "guess_result",
+                "payload": {"result": "correct"},
+            }
+            guesser_traffic.append(correct)
+
+            host_guessed = host.receive_json()
+            assert host_guessed == {
+                "type": "player_guessed",
+                "payload": {"sid": "sid-2"},
+            }
+            second_guessed = second.receive_json()
+            assert second_guessed == host_guessed
+            guesser_traffic.append(second_guessed)
+
+            host_scores = host.receive_json()
+            second_scores = second.receive_json()
+            assert host_scores == second_scores
+            assert host_scores["type"] == "score_update"
+            scores = host_scores["payload"]["scores"]
+            assert set(scores) == {"sid-1", "sid-2"}
+            assert scores["sid-1"] == 80
+            assert 100 <= scores["sid-2"] <= 500
+            guesser_traffic.append(second_scores)
+
+            host_ended = host.receive_json()
+            second_ended = second.receive_json()
+            assert host_ended == second_ended
+            assert host_ended["type"] == "turn_ended"
+            payload = host_ended["payload"]
+            assert payload["word"] == "pineapple"
+            assert payload["deltas"] == scores
+            assert payload["scores"] == scores
+
+            serialized_before_end = json.dumps(guesser_traffic).lower()
+            assert "pineapple" not in serialized_before_end
+            assert "zzzz" not in serialized_before_end
+
+            room = _get_room(client, app)
+            assert room.phase == "turn_end"
+            assert room.game is not None
+            assert room.game.word == "pineapple"
+            assert {sid: player.score for sid, player in room.players.items()} == (
+                scores
+            )
+
+
+def test_forged_guesses_are_rejected(app: FastAPI, client: TestClient) -> None:
+    _insert_room(client, app)
+
+    with client.websocket_connect(
+        f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
+    ) as host:
+        assert host.receive_json()["type"] == "room_state"
+        with client.websocket_connect(
+            f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
+        ) as second:
+            assert second.receive_json()["type"] == "room_state"
+            assert host.receive_json()["type"] == "player_joined"
+            with client.websocket_connect(
+                f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-3", "Third")
+            ) as third:
+                assert third.receive_json()["type"] == "room_state"
+                assert host.receive_json()["type"] == "player_joined"
+                assert second.receive_json()["type"] == "player_joined"
+
+                _send(host, "start_game", {})
+                for socket in (host, second, third):
+                    assert socket.receive_json()["type"] == "game_started"
+                choose = host.receive_json()
+                assert choose["type"] == "choose_word"
+                word = choose["payload"]["choices"][0]
+
+                _send(second, "guess", {"text": word})
+                wrong_phase = second.receive_json()
+                assert wrong_phase["type"] == "error"
+                assert wrong_phase["payload"]["code"] == "wrong_phase"
+
+                _send(host, "pick_word", {"index": 0})
+                assert host.receive_json() == {
+                    "type": "your_word",
+                    "payload": {"word": word},
+                }
+                assert host.receive_json()["type"] == "turn_started"
+                assert second.receive_json()["type"] == "turn_started"
+                assert third.receive_json()["type"] == "turn_started"
+
+                _send(host, "guess", {"text": word})
+                drawer_error = host.receive_json()
+                assert drawer_error["type"] == "error"
+                assert drawer_error["payload"]["code"] == "not_allowed"
+
+                _send(second, "guess", {"text": "x" * 101})
+                too_long = second.receive_json()
+                assert too_long["type"] == "error"
+                assert too_long["payload"]["code"] == "invalid_message"
+
+                _send(second, "guess", {"text": word})
+                assert second.receive_json() == {
+                    "type": "guess_result",
+                    "payload": {"result": "correct"},
+                }
+                for socket in (host, second, third):
+                    assert socket.receive_json()["type"] == "player_guessed"
+                    assert socket.receive_json()["type"] == "score_update"
+                assert _get_room(client, app).phase == "drawing"
+
+                _send(second, "guess", {"text": word})
+                already_guessed = second.receive_json()
+                assert already_guessed["type"] == "error"
+                assert already_guessed["payload"]["code"] == "not_allowed"
+
+
 def test_host_leaving_during_game_broadcasts_player_left_host_changed_and_game_ended(
     app: FastAPI, client: TestClient
 ) -> None:

@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from datetime import datetime
 
+from app.game.guessing import GuessResult
+
 SCOPE_ALL = "all"
 SCOPE_DRAWER = "drawer"
 SCOPE_GUESSERS = "guessers"
@@ -48,6 +50,21 @@ class YourWordPayload:
 class TurnEndedPayload:
     word: str | None
     deltas: dict[str, int]
+    scores: dict[str, int]
+
+
+@dataclass(frozen=True, slots=True)
+class GuessResultPayload:
+    result: GuessResult
+
+
+@dataclass(frozen=True, slots=True)
+class PlayerGuessedPayload:
+    sid: str
+
+
+@dataclass(frozen=True, slots=True)
+class ScoreUpdatePayload:
     scores: dict[str, int]
 
 

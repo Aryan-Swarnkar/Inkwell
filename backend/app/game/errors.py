@@ -29,3 +29,10 @@ class InvalidChoiceError(GameRuleError):
 
     def __init__(self, message: str = "Choose one of the offered words.") -> None:
         super().__init__(message)
+
+
+class NotAllowedError(GameRuleError):
+    code = "not_allowed"
+
+    def __init__(self, message: str = "You cannot do that right now.") -> None:
+        super().__init__(message)

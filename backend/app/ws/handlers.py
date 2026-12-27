@@ -5,6 +5,7 @@ from app.schemas.ws import (
     EmptyPayload,
     ErrorMessage,
     ErrorPayload,
+    GuessPayload,
     HelloOkMessage,
     HelloOkPayload,
     KickPlayerPayload,
@@ -95,5 +96,13 @@ async def handle_start_game(ctx: HandlerContext, _payload: EmptyPayload) -> None
 async def handle_pick_word(ctx: HandlerContext, payload: PickWordPayload) -> None:
     try:
         await ctx.game_service.pick_word(ctx.room, ctx.identity.sid, payload.index)
+    except GameRuleError as exc:
+        await _reply_error(ctx, exc.code, exc.message)
+
+
+@register_handler("guess")
+async def handle_guess(ctx: HandlerContext, payload: GuessPayload) -> None:
+    try:
+        await ctx.game_service.guess(ctx.room, ctx.identity.sid, payload.text)
     except GameRuleError as exc:
         await _reply_error(ctx, exc.code, exc.message)

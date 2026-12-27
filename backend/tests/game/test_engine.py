@@ -5,12 +5,15 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.game import engine
-from app.game.errors import NotDrawerError, WrongPhaseError
+from app.game.errors import NotAllowedError, NotDrawerError, WrongPhaseError
 from app.game.events import (
     ChooseWordPayload,
     Event,
     GameEndedPayload,
     GameStartedPayload,
+    GuessResultPayload,
+    PlayerGuessedPayload,
+    ScoreUpdatePayload,
     TurnEndedPayload,
     TurnStartedPayload,
     YourWordPayload,
@@ -360,3 +363,199 @@ def test_ranking_ties_share_rank() -> None:
         ("p1", 300, 2),
         ("p3", 300, 2),
     ]
+
+
+def _use_pool(room: Room, *words: str) -> None:
+    room.settings = RoomSettings(
+        rounds=room.settings.rounds,
+        draw_time=room.settings.draw_time,
+        custom_words=list(words),
+        custom_only=True,
+    )
+
+
+def _start_drawing_with_word(room: Room, word: str, rng: random.Random) -> None:
+    _use_pool(room, word, "zebra", "yacht")
+    _start(room, rng)
+    assert room.game is not None
+    index = room.game.choices.index(word)
+    events = engine.pick_word(room, "p1", index, BASE, rng)
+    assert _types(events) == ["your_word", "turn_started"]
+    assert room.phase == "drawing"
+
+
+def test_correct_guess_scores_guesser_and_drawer_and_ends_turn_early() -> None:
+    room = _room("p1", "p2", draw_time=80)
+    _start_drawing_with_word(room, "apple", random.Random(0))
+
+    events = engine.guess(room, "p2", "  APPLE!  ", BASE)
+
+    assert _types(events) == [
+        "guess_result",
+        "player_guessed",
+        "score_update",
+        "turn_ended",
+    ]
+    result_event, guessed_event, score_event, ended_event = events
+    assert result_event.scope == "sid:p2"
+    assert _payload(result_event, GuessResultPayload).result == "correct"
+    assert guessed_event.scope == "all"
+    assert _payload(guessed_event, PlayerGuessedPayload).sid == "p2"
+    assert score_event.scope == "all"
+    assert _payload(score_event, ScoreUpdatePayload).scores == {
+        "p1": 80,
+        "p2": 500,
+    }
+    ended = _payload(ended_event, TurnEndedPayload)
+    assert ended_event.scope == "all"
+    assert ended.word == "apple"
+    assert ended.deltas == {"p1": 80, "p2": 500}
+    assert ended.scores == {"p1": 80, "p2": 500}
+    assert room.phase == "turn_end"
+    assert room.game is not None
+    assert room.game.phase_deadline == BASE + timedelta(seconds=6)
+
+
+@pytest.mark.parametrize(
+    ("elapsed", "expected_points"),
+    [(0, 500), (40, 300), (80, 100)],
+)
+def test_guess_scoring_uses_remaining_time(elapsed: int, expected_points: int) -> None:
+    room = _room("p1", "p2", draw_time=80)
+    _start_drawing_with_word(room, "apple", random.Random(1))
+
+    events = engine.guess(room, "p2", "apple", BASE + timedelta(seconds=elapsed))
+
+    score_event = next(event for event in events if event.type == "score_update")
+    assert _payload(score_event, ScoreUpdatePayload).scores == {
+        "p1": 80,
+        "p2": expected_points,
+    }
+    ended_event = next(event for event in events if event.type == "turn_ended")
+    ended = _payload(ended_event, TurnEndedPayload)
+    assert ended.deltas == {"p1": 80, "p2": expected_points}
+    assert ended.scores == {"p1": 80, "p2": expected_points}
+
+
+def test_drawer_scores_each_guesser_and_turn_ends_when_all_guessed() -> None:
+    room = _room("p1", "p2", "p3", draw_time=80)
+    _start_drawing_with_word(room, "apple", random.Random(2))
+
+    first = engine.guess(room, "p2", "apple", BASE)
+
+    assert _types(first) == ["guess_result", "player_guessed", "score_update"]
+    assert _payload(first[2], ScoreUpdatePayload).scores == {
+        "p1": 80,
+        "p2": 500,
+        "p3": 0,
+    }
+    assert room.phase == "drawing"
+
+    second = engine.guess(room, "p3", "apple", BASE + timedelta(seconds=40))
+
+    assert _types(second) == [
+        "guess_result",
+        "player_guessed",
+        "score_update",
+        "turn_ended",
+    ]
+    assert _payload(second[2], ScoreUpdatePayload).scores == {
+        "p1": 160,
+        "p2": 500,
+        "p3": 300,
+    }
+    ended = _payload(second[3], TurnEndedPayload)
+    assert ended.deltas == {"p1": 160, "p2": 500, "p3": 300}
+    assert ended.scores == {"p1": 160, "p2": 500, "p3": 300}
+    assert room.phase == "turn_end"
+
+
+def test_close_and_wrong_guesses_reply_only_to_sender_and_allow_retry() -> None:
+    room = _room("p1", "p2", "p3", draw_time=80)
+    _start_drawing_with_word(room, "apple", random.Random(3))
+
+    for text, expected in [("apples", "close"), ("zzzz", "wrong")]:
+        events = engine.guess(room, "p2", text, BASE)
+
+        assert _types(events) == ["guess_result"]
+        assert events[0].scope == "sid:p2"
+        assert _payload(events[0], GuessResultPayload).result == expected
+        assert room.players["p2"].score == 0
+        assert room.phase == "drawing"
+        assert room.game is not None
+        assert room.game.guessed == {}
+
+    retry = engine.guess(room, "p2", "APPLE", BASE)
+    assert _types(retry) == ["guess_result", "player_guessed", "score_update"]
+    assert _payload(retry[0], GuessResultPayload).result == "correct"
+    assert room.players["p2"].score == 500
+
+
+def test_guess_rejects_wrong_phase_drawer_non_player_and_already_guessed() -> None:
+    room = _room("p1", "p2", "p3", draw_time=80)
+    rng = random.Random(4)
+    _use_pool(room, "apple", "zebra", "yacht")
+    _start(room, rng)
+
+    with pytest.raises(WrongPhaseError) as exc_info:
+        engine.guess(room, "p2", "apple", BASE)
+    assert exc_info.value.code == "wrong_phase"
+
+    assert room.game is not None
+    index = room.game.choices.index("apple")
+    engine.pick_word(room, "p1", index, BASE, rng)
+
+    with pytest.raises(NotAllowedError) as exc_info:
+        engine.guess(room, "p1", "apple", BASE)
+    assert exc_info.value.code == "not_allowed"
+
+    with pytest.raises(NotAllowedError) as exc_info:
+        engine.guess(room, "ghost", "apple", BASE)
+    assert exc_info.value.code == "not_allowed"
+
+    engine.guess(room, "p2", "apple", BASE)
+    with pytest.raises(NotAllowedError) as exc_info:
+        engine.guess(room, "p2", "apple", BASE)
+    assert exc_info.value.code == "not_allowed"
+    assert room.phase == "drawing"
+
+
+def test_mid_turn_joiner_is_required_before_turn_ends_early() -> None:
+    room = _room("p1", "p2", draw_time=80)
+    _start_drawing_with_word(room, "apple", random.Random(5))
+    late = Player(sid="p3", nickname="Late", score=99, joined_at=BASE)
+    room.players["p3"] = late
+
+    assert engine.handle_player_joined(room, late) == []
+    assert late.score == 0
+
+    first = engine.guess(room, "p2", "apple", BASE)
+    assert _types(first) == ["guess_result", "player_guessed", "score_update"]
+    assert room.phase == "drawing"
+
+    second = engine.guess(room, "p3", "apple", BASE + timedelta(seconds=40))
+    assert _types(second) == [
+        "guess_result",
+        "player_guessed",
+        "score_update",
+        "turn_ended",
+    ]
+    assert room.phase == "turn_end"
+    ended = _payload(second[3], TurnEndedPayload)
+    assert ended.scores == {"p1": 160, "p2": 500, "p3": 300}
+
+
+def test_leaver_is_removed_from_required_guessers() -> None:
+    room = _room("p1", "p2", "p3", draw_time=80)
+    _start_drawing_with_word(room, "apple", random.Random(6))
+    first = engine.guess(room, "p2", "apple", BASE)
+    assert "turn_ended" not in _types(first)
+
+    room.players.pop("p3")
+    events = engine.handle_player_left(room, "p3", BASE)
+
+    assert _types(events) == ["turn_ended"]
+    assert room.phase == "turn_end"
+    ended = _payload(events[0], TurnEndedPayload)
+    assert ended.deltas == {"p1": 80, "p2": 500}
+    assert ended.scores == {"p1": 80, "p2": 500}
