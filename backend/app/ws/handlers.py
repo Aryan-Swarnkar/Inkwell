@@ -7,6 +7,8 @@ from app.schemas.ws import (
     HelloOkMessage,
     HelloOkPayload,
     KickPlayerPayload,
+    PlayerKickedMessage,
+    PlayerKickedPayload,
     PlayerLeftMessage,
     PlayerLeftPayload,
     RoomSettingsPayload,
@@ -77,6 +79,9 @@ async def handle_kick_player(ctx: HandlerContext, payload: KickPlayerPayload) ->
         ctx.room,
         PlayerLeftMessage(payload=PlayerLeftPayload(sid=payload.sid)),
     )
+    # Roster updates use player_left; this sender-only acknowledgement confirms
+    # the moderation action itself committed rather than a concurrent departure.
+    await ctx.reply(PlayerKickedMessage(payload=PlayerKickedPayload(sid=payload.sid)))
 
 
 @register_handler("start_game")

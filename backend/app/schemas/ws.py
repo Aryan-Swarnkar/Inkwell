@@ -145,6 +145,15 @@ class PlayerLeftMessage(BaseModel):
     payload: PlayerLeftPayload
 
 
+class PlayerKickedPayload(BaseModel):
+    sid: str
+
+
+class PlayerKickedMessage(BaseModel):
+    type: Literal["player_kicked"] = "player_kicked"
+    payload: PlayerKickedPayload
+
+
 class HostChangedPayload(BaseModel):
     host_sid: str
 
@@ -166,6 +175,7 @@ ServerMessage = (
     | RoomStateMessage
     | PlayerJoinedMessage
     | PlayerLeftMessage
+    | PlayerKickedMessage
     | HostChangedMessage
     | SettingsUpdatedMessage
 )

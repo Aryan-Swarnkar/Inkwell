@@ -36,6 +36,7 @@ function createHandlerMap(): HandlerMap {
     room_state: new Set(),
     player_joined: new Set(),
     player_left: new Set(),
+    player_kicked: new Set(),
     host_changed: new Set(),
     settings_updated: new Set(),
   };
@@ -134,6 +135,13 @@ export function connect(code: string): RoomSocket {
       case "player_left": {
         const payload = message.payload;
         for (const handler of [...handlers.player_left]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "player_kicked": {
+        const payload = message.payload;
+        for (const handler of [...handlers.player_kicked]) {
           handler(payload);
         }
         break;

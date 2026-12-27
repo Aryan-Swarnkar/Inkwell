@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 
@@ -10,20 +10,28 @@ export interface StartButtonProps {
   onStart: () => Promise<void>;
 }
 
-interface StartError {
-  message: string;
-  eligibility: string;
+interface StartButtonContentProps extends StartButtonProps {
+  submitting: boolean;
+  setSubmitting: (submitting: boolean) => void;
 }
 
-export function StartButton({
+function StartButtonContent({
   isHost,
   playerCount,
   onStart,
-}: StartButtonProps) {
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<StartError | null>(null);
+  submitting,
+  setSubmitting,
+}: StartButtonContentProps) {
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const activeRef = useRef(true);
 
-  const eligibility = `${isHost}:${playerCount}`;
+  useEffect(() => {
+    activeRef.current = true;
+    return () => {
+      activeRef.current = false;
+    };
+  }, []);
+
   const canStart = isHost && playerCount >= 2;
   let waitingCopy: string | null = null;
   if (!isHost) {
@@ -32,28 +40,26 @@ export function StartButton({
     const needed = Math.max(1, 2 - playerCount);
     waitingCopy = `Waiting for ${needed} more ${needed === 1 ? "player" : "players"}`;
   }
-  // A join, leave, or host change makes a previous error stale.
-  const errorMessage =
-    error !== null && error.eligibility === eligibility
-      ? error.message
-      : null;
 
   async function handleStart() {
     if (!canStart || submitting) {
       return;
     }
-    setError(null);
+    setErrorMessage(null);
     setSubmitting(true);
     try {
       await onStart();
     } catch (caught) {
-      setError({
-        message:
-          caught instanceof Error && caught.message
-            ? caught.message
-            : "Could not start the game. Try again.",
-        eligibility,
-      });
+      // The parent remounts this component on eligibility changes, so an
+      // earlier request's rejection must not write into a newer state.
+      if (!activeRef.current) {
+        return;
+      }
+      setErrorMessage(
+        caught instanceof Error && caught.message
+          ? caught.message
+          : "Could not start the game. Try again."
+      );
     } finally {
       setSubmitting(false);
     }
@@ -81,5 +87,26 @@ export function StartButton({
         </div>
       </div>
     </div>
+  );
+}
+
+export function StartButton({
+  isHost,
+  playerCount,
+  onStart,
+}: StartButtonProps) {
+  const [submitting, setSubmitting] = useState(false);
+  // Eligibility changes invalidate stored errors by remounting the content,
+  // while this wrapper preserves an in-flight request across the change.
+  const eligibility = `${isHost}:${playerCount}`;
+  return (
+    <StartButtonContent
+      key={eligibility}
+      isHost={isHost}
+      playerCount={playerCount}
+      onStart={onStart}
+      submitting={submitting}
+      setSubmitting={setSubmitting}
+    />
   );
 }

@@ -241,6 +241,8 @@ export function useRoom(code: string | null): RoomConnectionState {
           },
         };
       });
+    });
+    const offPlayerKicked = socket.on("player_kicked", ({ sid }) => {
       settlePending(
         (action) => action.kind === "kick" && action.sid === sid,
         { ok: true }
@@ -285,6 +287,7 @@ export function useRoom(code: string | null): RoomConnectionState {
       offRoomState();
       offPlayerJoined();
       offPlayerLeft();
+      offPlayerKicked();
       offHostChanged();
       offSettingsUpdated();
       if (socketRef.current === socket) {

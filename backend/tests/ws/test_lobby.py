@@ -80,13 +80,20 @@ def test_host_kick_closes_target_4004_broadcasts_and_blocks_rejoin(
                 }
                 assert host.receive_json() == expected_left
                 assert third.receive_json() == expected_left
+                assert host.receive_json() == {
+                    "type": "player_kicked",
+                    "payload": {"sid": "sid-2"},
+                }
                 with pytest.raises(WebSocketDisconnect) as exc_info:
                     second.receive_json()
                 assert exc_info.value.code == WS_CLOSE_KICKED
 
-                # The kicked socket's cleanup must not emit another player_left.
+                # The kicked socket's cleanup must not emit another player_left,
+                # and only the acting host receives the kicked acknowledgement.
                 _send(host, "hello", {})
                 assert host.receive_json()["type"] == "hello_ok"
+                _send(third, "hello", {})
+                assert third.receive_json()["type"] == "hello_ok"
 
                 room = _get_room(client, app)
                 assert list(room.players) == ["sid-1", "sid-3"]
@@ -103,6 +110,40 @@ def test_host_kick_closes_target_4004_broadcasts_and_blocks_rejoin(
                     retry.receive_json()
                 assert exc_info.value.code == WS_CLOSE_KICKED
                 assert list(_get_room(client, app).players) == ["sid-1", "sid-3"]
+
+
+def test_kick_after_natural_leave_returns_player_not_found_only_to_sender(
+    app: FastAPI, client: TestClient
+) -> None:
+    _insert_room(client, app)
+
+    with client.websocket_connect(
+        f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
+    ) as host:
+        assert host.receive_json()["type"] == "room_state"
+        with client.websocket_connect(
+            f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
+        ) as second:
+            assert second.receive_json()["type"] == "room_state"
+            assert host.receive_json()["payload"]["sid"] == "sid-2"
+
+        # Natural departure updates the roster before the host's kick arrives.
+        assert host.receive_json() == {
+            "type": "player_left",
+            "payload": {"sid": "sid-2"},
+        }
+        _send(host, "kick_player", {"sid": "sid-2"})
+
+        error = host.receive_json()
+        assert error["type"] == "error"
+        assert error["payload"]["code"] == "player_not_found"
+
+        # No kick acknowledgement follows, and the departed session is not banned.
+        _send(host, "hello", {})
+        assert host.receive_json()["type"] == "hello_ok"
+        room = _get_room(client, app)
+        assert list(room.players) == ["sid-1"]
+        assert room.kicked_sids == set()
 
 
 def test_non_host_kick_returns_not_host_only_to_sender(

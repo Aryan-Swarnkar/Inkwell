@@ -97,8 +97,11 @@ export function SettingsPanel({
 }: SettingsPanelProps) {
   const baseId = useId();
   const [pending, setPending] = useState<SettingsPatch>({});
+  const [inFlight, setInFlight] = useState<SettingsPatch | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const inFlightRef = useRef<SettingsPatch | null>(null);
   const onChangeRef = useRef(onChange);
+  const settingsRef = useRef(settings);
   const editable = isHost && !locked;
 
   useEffect(() => {
@@ -106,23 +109,41 @@ export function SettingsPanel({
   }, [onChange]);
 
   useEffect(() => {
-    if (!editable) {
+    settingsRef.current = settings;
+  }, [settings]);
+
+  useEffect(() => {
+    if (!editable || inFlight !== null) {
       return;
     }
-    const patch = prunePending(pending, settings);
+    const patch = pending;
     if (Object.keys(patch).length === 0) {
       return;
     }
 
     const timer = window.setTimeout(() => {
+      inFlightRef.current = patch;
+      setInFlight(patch);
       Promise.resolve()
         .then(() => onChangeRef.current(patch))
         .then(() => {
+          inFlightRef.current = null;
+          setInFlight(null);
           setPending((current) => removeMatchingFields(current, patch));
           setErrorMessage(null);
         })
         .catch((error: unknown) => {
-          setPending((current) => removeMatchingFields(current, patch));
+          inFlightRef.current = null;
+          setInFlight(null);
+          // A failed patch leaves the server settings unchanged, so drop
+          // newer selections that already match it; distinct selections stay
+          // queued for the next write.
+          setPending((current) =>
+            prunePending(
+              removeMatchingFields(current, patch),
+              settingsRef.current
+            )
+          );
           setErrorMessage(
             error instanceof Error && error.message
               ? error.message
@@ -132,13 +153,16 @@ export function SettingsPanel({
     }, SETTINGS_DEBOUNCE_MS);
 
     return () => window.clearTimeout(timer);
-  }, [pending, settings, editable]);
+  }, [pending, editable, inFlight]);
 
   function handleValueChange(definition: SettingDefinition, value: number) {
     setErrorMessage(null);
     setPending((current) => {
       const next: SettingsPatch = { ...current, [definition.key]: value };
-      if (value === settings[definition.key]) {
+      const activePatch = inFlightRef.current;
+      const writeInFlight =
+        activePatch !== null && activePatch[definition.key] !== undefined;
+      if (value === settings[definition.key] && !writeInFlight) {
         delete next[definition.key];
       }
       return next;

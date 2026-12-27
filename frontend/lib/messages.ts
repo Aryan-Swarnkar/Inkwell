@@ -123,6 +123,15 @@ export interface PlayerLeftMessage {
   payload: PlayerLeftPayload;
 }
 
+export interface PlayerKickedPayload {
+  sid: string;
+}
+
+export interface PlayerKickedMessage {
+  type: "player_kicked";
+  payload: PlayerKickedPayload;
+}
+
 export interface HostChangedPayload {
   host_sid: string;
 }
@@ -144,6 +153,7 @@ export type ServerMessage =
   | RoomStateMessage
   | PlayerJoinedMessage
   | PlayerLeftMessage
+  | PlayerKickedMessage
   | HostChangedMessage
   | SettingsUpdatedMessage;
 
@@ -156,6 +166,7 @@ export interface ServerPayloadMap {
   room_state: RoomStatePayload;
   player_joined: RoomPlayer;
   player_left: PlayerLeftPayload;
+  player_kicked: PlayerKickedPayload;
   host_changed: HostChangedPayload;
   settings_updated: RoomSettings;
 }
@@ -310,6 +321,11 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       return { type, payload: player };
     }
     case "player_left":
+      if (typeof payload.sid !== "string") {
+        return null;
+      }
+      return { type, payload: { sid: payload.sid } };
+    case "player_kicked":
       if (typeof payload.sid !== "string") {
         return null;
       }
