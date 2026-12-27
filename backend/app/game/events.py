@@ -69,6 +69,11 @@ class ScoreUpdatePayload:
 
 
 @dataclass(frozen=True, slots=True)
+class HintUpdatePayload:
+    pattern: str
+
+
+@dataclass(frozen=True, slots=True)
 class RankingEntry:
     sid: str
     nickname: str

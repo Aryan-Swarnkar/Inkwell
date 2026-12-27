@@ -2,10 +2,13 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.core.session import SESSION_COOKIE_NAME, create_session_token
+from app.game import hints as game_hints
+from app.game.hints import build_pattern
 from app.game.models import Room
 from tests.conftest import TEST_SESSION_SECRET
 
@@ -317,6 +320,87 @@ def test_forged_guesses_are_rejected(app: FastAPI, client: TestClient) -> None:
                 already_guessed = second.receive_json()
                 assert already_guessed["type"] == "error"
                 assert already_guessed["payload"]["code"] == "not_allowed"
+
+
+def test_hint_updates_reach_guessers_only_and_late_joiner_gets_pattern(
+    app: FastAPI,
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(game_hints, "REVEAL_FRACTIONS", (0.002, 0.004, 0.006))
+    _insert_room(client, app)
+
+    with client.websocket_connect(
+        f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
+    ) as host:
+        assert host.receive_json()["type"] == "room_state"
+        with client.websocket_connect(
+            f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
+        ) as second:
+            assert second.receive_json()["type"] == "room_state"
+            assert host.receive_json()["type"] == "player_joined"
+
+            _send(
+                host,
+                "update_settings",
+                {
+                    "custom_words": ["pineapple", "banana", "cherry"],
+                    "custom_only": True,
+                },
+            )
+            assert host.receive_json()["type"] == "settings_updated"
+            assert second.receive_json()["type"] == "settings_updated"
+
+            _send(host, "start_game", {})
+            assert host.receive_json()["type"] == "game_started"
+            assert second.receive_json()["type"] == "game_started"
+            choose = host.receive_json()
+            assert choose["type"] == "choose_word"
+            index = choose["payload"]["choices"].index("pineapple")
+
+            _send(host, "pick_word", {"index": index})
+            assert host.receive_json() == {
+                "type": "your_word",
+                "payload": {"word": "pineapple"},
+            }
+            host_turn = host.receive_json()
+            second_turn = second.receive_json()
+            assert host_turn == second_turn
+            assert host_turn["type"] == "turn_started"
+            assert host_turn["payload"]["pattern"] == "_________"
+
+            room = _get_room(client, app)
+            assert room.game is not None
+            assert len(room.game.reveal_order) == 4
+            expected_patterns = [
+                build_pattern("pineapple", room.game.reveal_order[:count])
+                for count in (1, 2, 3)
+            ]
+            guesser_messages: list[dict[str, Any]] = [second_turn]
+            for expected_pattern in expected_patterns:
+                hint = second.receive_json()
+                assert hint["type"] == "hint_update"
+                assert hint["payload"] == {"pattern": expected_pattern}
+                guesser_messages.append(hint)
+            guesser_bytes = json.dumps(guesser_messages).lower()
+            assert "pineapple" not in guesser_bytes
+
+            with client.websocket_connect(
+                f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-3", "Late")
+            ) as late:
+                late_state = late.receive_json()
+                assert late_state["type"] == "room_state"
+                payload = late_state["payload"]
+                assert payload["you"] == "sid-3"
+                assert payload["phase"] == "drawing"
+                assert payload["word"] is None
+                assert payload["pattern"] == expected_patterns[-1]
+
+                # The drawer receives no hint_update events before player_joined.
+                host_joined = host.receive_json()
+                assert host_joined["type"] == "player_joined"
+                assert host_joined["payload"]["sid"] == "sid-3"
+                assert second.receive_json()["type"] == "player_joined"
 
 
 def test_host_leaving_during_game_broadcasts_player_left_host_changed_and_game_ended(

@@ -13,20 +13,23 @@ from app.game.events import (
     GameEndedPayload,
     GameStartedPayload,
     GuessResultPayload,
+    HintUpdatePayload,
     PlayerGuessedPayload,
     ScoreUpdatePayload,
     TurnEndedPayload,
     TurnStartedPayload,
     YourWordPayload,
 )
+from app.game.hints import reveal_deadlines
 from app.game.lobby import validate_start_game
 from app.game.models import Player, Room
-from app.game.state import PHASE_LOBBY
+from app.game.state import PHASE_DRAWING, PHASE_LOBBY
 from app.schemas.ws import (
     ChooseWordMessage,
     GameEndedMessage,
     GameStartedMessage,
     GuessResultMessage,
+    HintUpdateMessage,
     PlayerGuessedMessage,
     RankingEntryPayload,
     RoomStateMessage,
@@ -40,6 +43,7 @@ from app.schemas.ws import ChooseWordPayload as ChooseWordSchemaPayload
 from app.schemas.ws import GameEndedPayload as GameEndedSchemaPayload
 from app.schemas.ws import GameStartedPayload as GameStartedSchemaPayload
 from app.schemas.ws import GuessResultPayload as GuessResultSchemaPayload
+from app.schemas.ws import HintUpdatePayload as HintUpdateSchemaPayload
 from app.schemas.ws import PlayerGuessedPayload as PlayerGuessedSchemaPayload
 from app.schemas.ws import ScoreUpdatePayload as ScoreUpdateSchemaPayload
 from app.schemas.ws import TurnEndedPayload as TurnEndedSchemaPayload
@@ -104,6 +108,11 @@ def _to_server_message(event: Event) -> ServerMessage:
         return ScoreUpdateMessage(
             payload=ScoreUpdateSchemaPayload(scores=dict(payload.scores))
         )
+    if event.type == "hint_update":
+        assert isinstance(payload, HintUpdatePayload)
+        return HintUpdateMessage(
+            payload=HintUpdateSchemaPayload(pattern=payload.pattern)
+        )
     if event.type == "game_ended":
         assert isinstance(payload, GameEndedPayload)
         return GameEndedMessage(
@@ -166,6 +175,7 @@ class GameService:
         if room.phase == PHASE_LOBBY or game is None or game.phase_deadline is None:
             if runner is not None:
                 runner.cancel_phase()
+                runner.cancel_hints()
             return
         if runner is None:
             runner = self._runner_for(room.code)
@@ -173,6 +183,23 @@ class GameService:
         runner.schedule(
             game.phase_deadline,
             lambda: self._handle_phase_deadline(room_code),
+        )
+        if (
+            room.phase == PHASE_DRAWING
+            and game.turn_started_at is not None
+            and game.word is not None
+        ):
+            all_deadlines = reveal_deadlines(
+                game.turn_started_at,
+                float(room.settings.draw_time),
+                len(game.reveal_order),
+            )
+            hint_deadlines = all_deadlines[len(game.revealed_indices) :]
+        else:
+            hint_deadlines = []
+        runner.schedule_hints(
+            hint_deadlines,
+            lambda: self._handle_hint_deadline(room_code),
         )
 
     async def _handle_phase_deadline(self, room_code: str) -> None:
@@ -183,6 +210,16 @@ class GameService:
         events = engine.advance(room, now, self._rng)
         self._sync_runner_locked(room)
         await self._dispatch_locked(room, events, now)
+
+    async def _handle_hint_deadline(self, room_code: str) -> None:
+        room = await self._store.get(room_code)
+        if room is None:
+            return
+        events = engine.reveal_next_hint(room)
+        self._sync_runner_locked(room)
+        if not events:
+            return
+        await self._dispatch_locked(room, events)
 
     async def _dispatch_locked(
         self, room: Room, events: list[Event], now: datetime | None = None
@@ -280,3 +317,4 @@ class GameService:
         runner = self._runners.get(room.code)
         if runner is not None:
             runner.cancel_phase()
+            runner.cancel_hints()

@@ -323,6 +323,17 @@ export function useRoom(code: string | null): RoomConnectionState {
         };
       });
     });
+    const offHintUpdate = socket.on("hint_update", ({ pattern }) => {
+      apply((current) => {
+        if (current.room === null) {
+          return current;
+        }
+        return {
+          ...current,
+          room: { ...current.room, pattern },
+        };
+      });
+    });
     const offGameEnded = socket.on("game_ended", () => {
       updatePhase("game_end");
     });
@@ -343,6 +354,7 @@ export function useRoom(code: string | null): RoomConnectionState {
       offTurnStarted();
       offTurnEnded();
       offScoreUpdate();
+      offHintUpdate();
       offGameEnded();
       if (socketRef.current === socket) {
         socketRef.current = null;

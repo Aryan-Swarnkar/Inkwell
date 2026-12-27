@@ -80,15 +80,20 @@ async def test_start_game_rejects_non_host_and_schedules_cancellable_timer() -> 
 
     await service.pick_word(CODE, "host", 0)
     assert room.phase == "drawing"
-    assert runner.active_task_count == 1
+    assert room.game is not None
+    planned_hints = min(len(room.game.reveal_order), 3)
+    assert planned_hints >= 2
+    assert runner.hint_task_count == planned_hints
+    assert runner.active_task_count == 1 + planned_hints
     await asyncio.sleep(0)
     assert first_task.cancelled()
 
     await service.close_room(CODE)
     await asyncio.sleep(0)
     assert service.get_runner(CODE) is None
+    assert runner.active_task_count == 0
     assert not any(
-        task.get_name() == f"game-phase-{CODE}"
+        task.get_name() in {f"game-phase-{CODE}", f"game-hint-{CODE}"}
         for task in asyncio.all_tasks()
         if not task.done()
     )
@@ -125,13 +130,15 @@ async def test_choosing_word_timeout_auto_picks_first_choice(
     assert room.game.word == first_choice
     runner = service.get_runner(CODE)
     assert runner is not None
-    assert runner.active_task_count == 1
+    assert runner.active_task_count == 1 + runner.hint_task_count
+    assert runner.hint_task_count == min(len(room.game.reveal_order), 3)
+    assert runner.hint_task_count >= 1
 
     await service.close()
     await asyncio.sleep(0)
     assert runner.active_task_count == 0
     assert not any(
-        task.get_name().startswith(f"game-phase-{CODE}")
+        task.get_name().startswith((f"game-phase-{CODE}", f"game-hint-{CODE}"))
         for task in asyncio.all_tasks()
         if not task.done()
     )
@@ -156,12 +163,16 @@ async def test_guess_uses_injected_clock_and_updates_scores() -> None:
     assert room.game is not None
     word = room.game.word
     assert word is not None
+    runner = service.get_runner(CODE)
+    assert runner is not None
+    assert runner.hint_task_count >= 1
 
     await service.guess(CODE, "guest", word)
 
     assert room.phase == "turn_end"
     assert room.players["host"].score == 80
     assert room.players["guest"].score == 500
+    assert runner.hint_task_count == 0
     await service.close()
     await store.close()
 

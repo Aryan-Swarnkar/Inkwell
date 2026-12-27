@@ -283,6 +283,15 @@ export interface ScoreUpdateMessage {
   payload: ScoreUpdatePayload;
 }
 
+export interface HintUpdatePayload {
+  pattern: string;
+}
+
+export interface HintUpdateMessage {
+  type: "hint_update";
+  payload: HintUpdatePayload;
+}
+
 export interface GameEndedPayload {
   ranking: RankingEntry[];
 }
@@ -310,6 +319,7 @@ export type ServerMessage =
   | GuessResultMessage
   | PlayerGuessedMessage
   | ScoreUpdateMessage
+  | HintUpdateMessage
   | GameEndedMessage;
 
 export type ServerMessageType = ServerMessage["type"];
@@ -332,6 +342,7 @@ export interface ServerPayloadMap {
   guess_result: GuessResultPayload;
   player_guessed: PlayerGuessedPayload;
   score_update: ScoreUpdatePayload;
+  hint_update: HintUpdatePayload;
   game_ended: GameEndedPayload;
 }
 
@@ -707,6 +718,12 @@ export function parseServerMessage(raw: string): ServerMessage | null {
         return null;
       }
       return { type, payload: { scores } };
+    }
+    case "hint_update": {
+      if (typeof payload.pattern !== "string") {
+        return null;
+      }
+      return { type, payload: { pattern: payload.pattern } };
     }
     case "game_ended": {
       if (!Array.isArray(payload.ranking)) {

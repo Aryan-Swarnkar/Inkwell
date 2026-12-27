@@ -289,6 +289,15 @@ class ScoreUpdateMessage(BaseModel):
     payload: ScoreUpdatePayload
 
 
+class HintUpdatePayload(BaseModel):
+    pattern: str
+
+
+class HintUpdateMessage(BaseModel):
+    type: Literal["hint_update"] = "hint_update"
+    payload: HintUpdatePayload
+
+
 class RankingEntryPayload(BaseModel):
     sid: str
     nickname: str
@@ -323,6 +332,7 @@ ServerMessage = (
     | GuessResultMessage
     | PlayerGuessedMessage
     | ScoreUpdateMessage
+    | HintUpdateMessage
     | GameEndedMessage
 )
 

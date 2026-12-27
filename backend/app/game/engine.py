@@ -10,11 +10,13 @@ from app.game.errors import (
 from app.game.events import (
     SCOPE_ALL,
     SCOPE_DRAWER,
+    SCOPE_GUESSERS,
     ChooseWordPayload,
     Event,
     GameEndedPayload,
     GameStartedPayload,
     GuessResultPayload,
+    HintUpdatePayload,
     PlayerGuessedPayload,
     RankingEntry,
     ScoreUpdatePayload,
@@ -30,7 +32,7 @@ from app.game.guessing import (
     judge_guess,
     score_guess,
 )
-from app.game.hints import build_pattern
+from app.game.hints import build_pattern, plan_reveals
 from app.game.lobby import NotEnoughPlayersError
 from app.game.models import Player, Room
 from app.game.state import (
@@ -216,7 +218,7 @@ def start_game(
     return events
 
 
-def _start_drawing(room: Room, now: datetime) -> list[Event]:
+def _start_drawing(room: Room, now: datetime, rng: random.Random) -> list[Event]:
     game = room.game
     if game is None or game.word is None:
         raise WrongPhaseError("No word has been chosen.")
@@ -224,6 +226,9 @@ def _start_drawing(room: Room, now: datetime) -> list[Event]:
     deadline = now + timedelta(seconds=room.settings.draw_time)
     game.phase_deadline = deadline
     room.phase = PHASE_DRAWING
+    order, max_reveals = plan_reveals(game.word, rng)
+    game.revealed_indices = []
+    game.reveal_order = order[:max_reveals]
     return [
         Event(
             scope=SCOPE_DRAWER,
@@ -252,7 +257,6 @@ def pick_word(
     now: datetime,
     rng: random.Random,
 ) -> list[Event]:
-    _ = rng
     game = room.game
     if game is None or room.phase != PHASE_CHOOSING_WORD:
         raise WrongPhaseError("A word cannot be chosen right now.")
@@ -264,7 +268,27 @@ def pick_word(
     chosen = game.choices[index]
     game.word = chosen
     game.used_words.add(chosen)
-    return _start_drawing(room, now)
+    return _start_drawing(room, now, rng)
+
+
+def reveal_next_hint(room: Room) -> list[Event]:
+    """Reveal the next scheduled letter and notify guessers only."""
+    game = room.game
+    if game is None or room.phase != PHASE_DRAWING or game.word is None:
+        return []
+    next_reveal = len(game.revealed_indices)
+    if next_reveal >= len(game.reveal_order):
+        return []
+    game.revealed_indices.append(game.reveal_order[next_reveal])
+    return [
+        Event(
+            scope=SCOPE_GUESSERS,
+            type="hint_update",
+            payload=HintUpdatePayload(
+                pattern=build_pattern(game.word, game.revealed_indices)
+            ),
+        )
+    ]
 
 
 def end_turn(room: Room, now: datetime) -> list[Event]:

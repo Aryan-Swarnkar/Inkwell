@@ -12,12 +12,14 @@ from app.game.events import (
     GameEndedPayload,
     GameStartedPayload,
     GuessResultPayload,
+    HintUpdatePayload,
     PlayerGuessedPayload,
     ScoreUpdatePayload,
     TurnEndedPayload,
     TurnStartedPayload,
     YourWordPayload,
 )
+from app.game.hints import build_pattern
 from app.game.lobby import NotEnoughPlayersError
 from app.game.models import Player, Room
 from app.game.settings import RoomSettings
@@ -559,3 +561,53 @@ def test_leaver_is_removed_from_required_guessers() -> None:
     ended = _payload(events[0], TurnEndedPayload)
     assert ended.deltas == {"p1": 80, "p2": 500}
     assert ended.scores == {"p1": 80, "p2": 500}
+
+
+def test_turn_start_plans_hints_and_hint_updates_target_guessers() -> None:
+    room = _room("p1", "p2", draw_time=80)
+    _start_drawing_with_word(room, "banana", random.Random(7))
+    assert room.game is not None
+    game = room.game
+    assert game.word == "banana"
+    assert len(game.reveal_order) == 3
+    assert len(set(game.reveal_order)) == 3
+    assert all(game.word[index].isalpha() for index in game.reveal_order)
+    assert game.revealed_indices == []
+
+    first = engine.reveal_next_hint(room)
+    assert len(first) == 1
+    assert first[0].type == "hint_update"
+    assert first[0].scope == "guessers"
+    expected_first = build_pattern("banana", [game.reveal_order[0]])
+    assert expected_first.count("_") == 5
+    assert _payload(first[0], HintUpdatePayload).pattern == expected_first
+
+    second = engine.reveal_next_hint(room)
+    third = engine.reveal_next_hint(room)
+    assert len(second) == 1
+    assert len(third) == 1
+    assert _payload(third[0], HintUpdatePayload).pattern == build_pattern(
+        "banana", game.reveal_order
+    )
+    assert engine.reveal_next_hint(room) == []
+    assert game.revealed_indices == game.reveal_order
+
+
+def test_short_word_plans_no_reveals_and_wrong_phase_ignores_hints() -> None:
+    room = _room("p1", "p2", draw_time=80)
+    _use_pool(room, "cat", "dog", "sun")
+    rng = random.Random(8)
+    assert engine.reveal_next_hint(room) == []
+
+    _start(room, rng)
+    assert engine.reveal_next_hint(room) == []
+    assert room.game is not None
+    index = room.game.choices.index("cat")
+    engine.pick_word(room, "p1", index, BASE, rng)
+    assert room.game.reveal_order == []
+    assert engine.reveal_next_hint(room) == []
+    assert room.game.revealed_indices == []
+
+    engine.guess(room, "p2", "cat", BASE)
+    assert room.phase == "turn_end"
+    assert engine.reveal_next_hint(room) == []
