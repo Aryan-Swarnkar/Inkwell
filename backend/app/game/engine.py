@@ -1,5 +1,4 @@
 import random
-from collections.abc import Sequence
 from datetime import datetime, timedelta
 
 from app.game.errors import (
@@ -35,7 +34,7 @@ from app.game.state import (
     WORD_CHOICE_COUNT,
     GameState,
 )
-from app.game.words import get_builtin_words, pick_choices
+from app.game.words import build_pool, pick_choices
 
 
 def _scores(room: Room) -> dict[str, int]:
@@ -176,15 +175,12 @@ def start_game(
     room: Room,
     now: datetime,
     rng: random.Random,
-    word_pool: Sequence[str] | None = None,
 ) -> list[Event]:
     if room.phase != PHASE_LOBBY:
         raise WrongPhaseError("The game can only start from the lobby.")
     if len(room.players) < 2:
         raise NotEnoughPlayersError()
-    pool = tuple(
-        dict.fromkeys(word_pool if word_pool is not None else get_builtin_words())
-    )
+    pool = tuple(build_pool(room.settings))
     if len(pool) < WORD_CHOICE_COUNT:
         raise WrongPhaseError("The word pool is not ready.")
 

@@ -25,6 +25,8 @@ def assert_lobby_room_state(
             "max_players": max_players,
             "rounds": 3,
             "draw_time": 80,
+            "custom_words": [],
+            "custom_only": False,
         },
         "players": players,
         "you": you,

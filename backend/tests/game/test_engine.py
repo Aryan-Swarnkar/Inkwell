@@ -50,7 +50,12 @@ def _room(*sids: str, rounds: int = 2, draw_time: int = 80) -> Room:
         host_sid=sids[0] if sids else "",
         players=players,
         created_at=BASE,
-        settings=RoomSettings(rounds=rounds, draw_time=draw_time),
+        settings=RoomSettings(
+            rounds=rounds,
+            draw_time=draw_time,
+            custom_words=list(POOL),
+            custom_only=True,
+        ),
     )
 
 
@@ -64,7 +69,7 @@ def _payload[PayloadT](event: Event, payload_type: type[PayloadT]) -> PayloadT:
 
 
 def _start(room: Room, rng: random.Random) -> list[Event]:
-    return engine.start_game(room, BASE, rng, word_pool=POOL)
+    return engine.start_game(room, BASE, rng)
 
 
 def test_start_game_builds_turn_order_and_enters_choosing_word() -> None:
@@ -311,13 +316,13 @@ def test_auto_pick_on_choosing_word_timeout() -> None:
 def test_start_game_rejects_under_two_players_and_wrong_phase() -> None:
     room = _room("p1")
     with pytest.raises(NotEnoughPlayersError) as exc_info:
-        engine.start_game(room, BASE, random.Random(0), word_pool=POOL)
+        engine.start_game(room, BASE, random.Random(0))
     assert exc_info.value.code == "not_enough_players"
 
     room = _room("p1", "p2")
     room.phase = "drawing"
     with pytest.raises(WrongPhaseError) as exc_info:
-        engine.start_game(room, BASE, random.Random(0), word_pool=POOL)
+        engine.start_game(room, BASE, random.Random(0))
     assert exc_info.value.code == "wrong_phase"
 
 

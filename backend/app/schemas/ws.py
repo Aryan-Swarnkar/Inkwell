@@ -34,10 +34,12 @@ class UpdateSettingsPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     # Settings values are validated by app.game.settings so invalid values
-    # return the specific `invalid_settings` error instead of `invalid_message`.
+    # return the specific error code instead of `invalid_message`.
     max_players: object = None
     rounds: object = None
     draw_time: object = None
+    custom_words: object = None
+    custom_only: object = None
 
 
 class UpdateSettingsMessage(BaseModel):
@@ -128,6 +130,8 @@ class RoomSettingsPayload(BaseModel):
     max_players: int
     rounds: int
     draw_time: int
+    custom_words: list[str]
+    custom_only: bool
 
 
 class RoomStatePayload(BaseModel):

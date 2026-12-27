@@ -93,7 +93,10 @@ def test_two_clients_start_game_only_drawer_gets_choose_word_and_word(
             assert payload["round"] == 1
             assert payload["total_rounds"] == 3
             assert payload["drawer_sid"] == "sid-1"
-            assert payload["pattern"] == "_" * len(choices[2])
+            expected_pattern = "".join(
+                char if char in " -" else "_" for char in choices[2]
+            )
+            assert payload["pattern"] == expected_pattern
             assert payload["ends_at_ms"] > payload["server_now_ms"]
             assert choices[2] not in json.dumps(second_turn)
             assert _get_room(client, app).phase == "drawing"

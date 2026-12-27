@@ -21,6 +21,8 @@ def settings_payload(settings: RoomSettings) -> RoomSettingsPayload:
         max_players=settings.max_players,
         rounds=settings.rounds,
         draw_time=settings.draw_time,
+        custom_words=list(settings.custom_words),
+        custom_only=settings.custom_only,
     )
 
 

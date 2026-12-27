@@ -36,6 +36,8 @@ export interface RoomSettings {
   max_players: number;
   rounds: number;
   draw_time: number;
+  custom_words: string[];
+  custom_only: boolean;
 }
 
 export type SettingsPatch = Partial<RoomSettings>;
@@ -340,15 +342,24 @@ function parseRoomSettings(value: unknown): RoomSettings | null {
   if (!isRecord(value)) {
     return null;
   }
-  const { max_players, rounds, draw_time } = value;
+  const { max_players, rounds, draw_time, custom_words, custom_only } = value;
+  const parsedCustomWords = parseStringArray(custom_words);
   if (
     !isInteger(max_players) ||
     !isInteger(rounds) ||
-    !isInteger(draw_time)
+    !isInteger(draw_time) ||
+    parsedCustomWords === null ||
+    typeof custom_only !== "boolean"
   ) {
     return null;
   }
-  return { max_players, rounds, draw_time };
+  return {
+    max_players,
+    rounds,
+    draw_time,
+    custom_words: parsedCustomWords,
+    custom_only,
+  };
 }
 
 function parseScoreMap(value: unknown): Record<string, number> | null {
