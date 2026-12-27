@@ -40,10 +40,26 @@ export interface UpdateSettingsMessage {
   payload: SettingsPatch;
 }
 
+export interface StartGameMessage {
+  type: "start_game";
+  payload: EmptyPayload;
+}
+
+export interface KickPlayerPayload {
+  sid: string;
+}
+
+export interface KickPlayerMessage {
+  type: "kick_player";
+  payload: KickPlayerPayload;
+}
+
 export type ClientMessage =
   | HelloMessage
   | PongMessage
-  | UpdateSettingsMessage;
+  | UpdateSettingsMessage
+  | StartGameMessage
+  | KickPlayerMessage;
 
 export interface PingMessage {
   type: "ping";

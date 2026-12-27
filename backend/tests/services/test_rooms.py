@@ -6,6 +6,12 @@ import pytest
 from app.core.auth import Identity
 from app.core.config import Settings
 from app.core.errors import RoomFullError
+from app.game.lobby import (
+    GameNotAvailableError,
+    KickedFromRoomError,
+    LobbyNotHostError,
+    NotEnoughPlayersError,
+)
 from app.game.models import Player, Room
 from app.game.settings import (
     NotHostError,
@@ -178,4 +184,66 @@ async def test_update_settings_validates_host_lobby_and_merges_patch(
     with pytest.raises(SettingsLockedError):
         await service.update_settings(CODE, "host", {"rounds": 6})
     assert room.settings.rounds == 5
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_kick_player_service_and_kicked_rejoin_refused(
+    settings: Settings,
+) -> None:
+    store = InMemoryRoomStore()
+    base = datetime.now(UTC)
+    room = Room(
+        code=CODE,
+        host_sid="host",
+        created_at=base,
+        players={
+            "host": Player(sid="host", nickname="Host", joined_at=base),
+            "guest": Player(
+                sid="guest",
+                nickname="Guest",
+                joined_at=base + timedelta(seconds=1),
+            ),
+        },
+    )
+    await store.create(room)
+    service = RoomsService(store, settings)
+
+    await service.kick_player(CODE.lower(), "host", "guest")
+
+    assert list(room.players) == ["host"]
+    assert room.kicked_sids == {"guest"}
+    with pytest.raises(KickedFromRoomError):
+        await service.join_room(CODE, _identity("guest", "Guest"))
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_start_game_service_validates_host_count_then_refuses(
+    settings: Settings,
+) -> None:
+    store = InMemoryRoomStore()
+    base = datetime.now(UTC)
+    room = Room(
+        code=CODE,
+        host_sid="host",
+        created_at=base,
+        players={"host": Player(sid="host", nickname="Host", joined_at=base)},
+    )
+    await store.create(room)
+    service = RoomsService(store, settings)
+
+    with pytest.raises(NotEnoughPlayersError):
+        await service.start_game(CODE, "host")
+
+    room.players["guest"] = Player(
+        sid="guest",
+        nickname="Guest",
+        joined_at=base + timedelta(seconds=1),
+    )
+    with pytest.raises(LobbyNotHostError):
+        await service.start_game(CODE, "guest")
+    with pytest.raises(GameNotAvailableError):
+        await service.start_game(CODE, "host")
+    assert room.phase == "lobby"
     await store.close()

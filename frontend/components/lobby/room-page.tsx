@@ -11,7 +11,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { JoinRoomForm } from "@/components/lobby/join-room-form";
-import { RoomNotFoundState } from "@/components/lobby/room-closed";
+import { RoomNotFoundState, StateCard } from "@/components/lobby/room-closed";
 import { RoomView } from "@/components/lobby/room-view";
 import { getRoomInfo, RoomRequestError, type RoomInfo } from "@/lib/rooms";
 import { getSession, SessionRequestError } from "@/lib/session";
@@ -71,11 +71,11 @@ export function RoomPage({ code }: { code: string }) {
 
   if (state.kind === "checking") {
     return (
-      <main className="flex flex-1 items-center justify-center px-6 py-12">
-        <p role="status" className="text-sm text-muted-foreground">
-          Checking room…
-        </p>
-      </main>
+      <StateCard
+        title="Checking room"
+        description="Looking up this room…"
+        status
+      />
     );
   }
 
@@ -85,23 +85,15 @@ export function RoomPage({ code }: { code: string }) {
 
   if (state.kind === "error") {
     return (
-      <main className="flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">
-        <div className="max-w-md space-y-4">
-          <h1 className="font-display text-2xl font-bold text-foreground">
-            Could not open this room
-          </h1>
-          <p className="text-base text-pretty text-muted-foreground">
-            {state.message}
-          </p>
-          <Button
-            type="button"
-            onClick={() => setRetryToken((token) => token + 1)}
-            className="rounded-md px-3 hover:bg-accent-hover"
-          >
-            Try again
-          </Button>
-        </div>
-      </main>
+      <StateCard title="Could not open this room" description={state.message}>
+        <Button
+          type="button"
+          onClick={() => setRetryToken((token) => token + 1)}
+          className="rounded-md px-3 hover:bg-accent-hover"
+        >
+          Try again
+        </Button>
+      </StateCard>
     );
   }
 

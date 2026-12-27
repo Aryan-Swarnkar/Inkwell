@@ -8,6 +8,12 @@ from fastapi import Request
 from app.core.auth import Identity
 from app.core.config import Settings
 from app.core.errors import RoomFullError, RoomNotFoundError, RoomsFullError
+from app.game.lobby import (
+    GameNotAvailableError,
+    KickedFromRoomError,
+    kick_player,
+    validate_start_game,
+)
 from app.game.models import Player, Room
 from app.game.rooms import (
     add_player,
@@ -115,6 +121,8 @@ class RoomsService:
                 room = await self._store.get(normalized)
                 if room is None:
                     raise RoomNotFoundError()
+                if identity.sid in room.kicked_sids:
+                    raise KickedFromRoomError()
 
                 existing = room.players.get(identity.sid)
                 joined_player: PlayerPayload | None = None
@@ -208,6 +216,29 @@ class RoomsService:
                 # Validation succeeded, so the room changes atomically.
                 room.settings = updated
                 return updated
+        except KeyError as exc:
+            raise RoomNotFoundError() from exc
+
+    async def kick_player(self, code: str, actor_sid: str, target_sid: str) -> None:
+        normalized = normalize_code(code)
+        try:
+            async with self._store.lock(normalized):
+                room = await self._store.get(normalized)
+                if room is None:
+                    raise RoomNotFoundError()
+                kick_player(room, actor_sid, target_sid)
+        except KeyError as exc:
+            raise RoomNotFoundError() from exc
+
+    async def start_game(self, code: str, actor_sid: str) -> None:
+        normalized = normalize_code(code)
+        try:
+            async with self._store.lock(normalized):
+                room = await self._store.get(normalized)
+                if room is None:
+                    raise RoomNotFoundError()
+                validate_start_game(room, actor_sid)
+                raise GameNotAvailableError()
         except KeyError as exc:
             raise RoomNotFoundError() from exc
 

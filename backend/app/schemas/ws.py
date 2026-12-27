@@ -47,8 +47,32 @@ class UpdateSettingsMessage(BaseModel):
     payload: UpdateSettingsPayload
 
 
+class StartGameMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["start_game"] = "start_game"
+    payload: EmptyPayload
+
+
+class KickPlayerPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    sid: str
+
+
+class KickPlayerMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["kick_player"] = "kick_player"
+    payload: KickPlayerPayload
+
+
 ClientMessage = Annotated[
-    HelloMessage | PongMessage | UpdateSettingsMessage,
+    HelloMessage
+    | PongMessage
+    | UpdateSettingsMessage
+    | StartGameMessage
+    | KickPlayerMessage,
     Field(discriminator="type"),
 ]
 
@@ -146,7 +170,9 @@ ServerMessage = (
     | SettingsUpdatedMessage
 )
 
-CLIENT_MESSAGE_TYPES = frozenset({"hello", "pong", "update_settings"})
+CLIENT_MESSAGE_TYPES = frozenset(
+    {"hello", "pong", "update_settings", "start_game", "kick_player"}
+)
 _CLIENT_MESSAGE_ADAPTER: TypeAdapter[ClientMessage] = TypeAdapter(ClientMessage)
 
 

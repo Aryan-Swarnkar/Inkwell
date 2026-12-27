@@ -26,4 +26,5 @@ class Room:
     phase: str = "lobby"
     is_public: bool = False
     settings: RoomSettings = field(default_factory=RoomSettings)
+    kicked_sids: set[str] = field(default_factory=set)
     created_at: datetime = field(default_factory=_utc_now)

@@ -1,3 +1,4 @@
+from app.game.lobby import LobbyActionError
 from app.game.settings import SettingsUpdateError
 from app.schemas.ws import (
     EmptyPayload,
@@ -5,10 +6,14 @@ from app.schemas.ws import (
     ErrorPayload,
     HelloOkMessage,
     HelloOkPayload,
+    KickPlayerPayload,
+    PlayerLeftMessage,
+    PlayerLeftPayload,
     RoomSettingsPayload,
     SettingsUpdatedMessage,
     UpdateSettingsPayload,
 )
+from app.ws.close_codes import WS_CLOSE_KICKED
 from app.ws.router import HandlerContext, register_handler
 
 
@@ -55,3 +60,31 @@ async def handle_update_settings(
             )
         ),
     )
+
+
+@register_handler("kick_player")
+async def handle_kick_player(ctx: HandlerContext, payload: KickPlayerPayload) -> None:
+    try:
+        await ctx.rooms_service.kick_player(ctx.room, ctx.identity.sid, payload.sid)
+    except LobbyActionError as exc:
+        await ctx.reply(
+            ErrorMessage(payload=ErrorPayload(code=exc.code, message=exc.message))
+        )
+        return
+
+    await ctx.manager.close(ctx.room, payload.sid, WS_CLOSE_KICKED)
+    await ctx.manager.broadcast(
+        ctx.room,
+        PlayerLeftMessage(payload=PlayerLeftPayload(sid=payload.sid)),
+    )
+
+
+@register_handler("start_game")
+async def handle_start_game(ctx: HandlerContext, _payload: EmptyPayload) -> None:
+    try:
+        await ctx.rooms_service.start_game(ctx.room, ctx.identity.sid)
+    except LobbyActionError as exc:
+        await ctx.reply(
+            ErrorMessage(payload=ErrorPayload(code=exc.code, message=exc.message))
+        )
+        return

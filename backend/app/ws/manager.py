@@ -33,6 +33,23 @@ class ConnectionManager:
     def is_current(self, room: str, sid: str, websocket: WebSocket) -> bool:
         return self._connections.get(room, {}).get(sid) is websocket
 
+    async def close(self, room: str, sid: str, code: int) -> bool:
+        """Close one tracked socket with an application close code.
+
+        Unregistering before closing keeps the socket's disconnect cleanup
+        from running leave-room broadcasts for a player already removed by
+        the kick handler.
+        """
+        websocket = self._connections.get(room, {}).get(sid)
+        if websocket is None:
+            return False
+        self.disconnect(room, sid, websocket)
+        try:
+            await websocket.close(code=code)
+        except Exception:
+            logger.info("WebSocket for room=%s sid=%s was already closed.", room, sid)
+        return True
+
     def disconnect(
         self, room: str, sid: str, websocket: WebSocket | None = None
     ) -> None:
