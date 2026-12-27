@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.core.session import SESSION_COOKIE_NAME, create_session_token
+from app.game import engine
 from app.game import hints as game_hints
 from app.game.hints import build_pattern
 from app.game.models import Room
@@ -401,6 +402,163 @@ def test_hint_updates_reach_guessers_only_and_late_joiner_gets_pattern(
                 assert host_joined["type"] == "player_joined"
                 assert host_joined["payload"]["sid"] == "sid-3"
                 assert second.receive_json()["type"] == "player_joined"
+
+
+def test_full_game_end_to_end_scores_game_end_lobby_and_settings_lock(
+    app: FastAPI,
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(engine, "TURN_END_SECONDS", 0.05)
+    monkeypatch.setattr(engine, "GAME_END_SECONDS", 0.05)
+    _insert_room(client, app)
+    cumulative = {"sid-1": 0, "sid-2": 0}
+    chosen_words: list[str] = []
+
+    with client.websocket_connect(
+        f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
+    ) as host:
+        assert host.receive_json()["type"] == "room_state"
+        with client.websocket_connect(
+            f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
+        ) as second:
+            sockets = {"sid-1": host, "sid-2": second}
+            assert second.receive_json()["type"] == "room_state"
+            assert host.receive_json()["type"] == "player_joined"
+
+            _send(host, "update_settings", {"rounds": 2})
+            host_settings = host.receive_json()
+            second_settings = second.receive_json()
+            assert host_settings["type"] == "settings_updated"
+            assert host_settings["payload"]["rounds"] == 2
+            assert second_settings["type"] == "settings_updated"
+
+            _send(host, "start_game", {})
+            assert host.receive_json() == {
+                "type": "game_started",
+                "payload": {"total_rounds": 2},
+            }
+            assert second.receive_json() == {
+                "type": "game_started",
+                "payload": {"total_rounds": 2},
+            }
+
+            for turn in range(4):
+                drawer_sid = "sid-1" if turn % 2 == 0 else "sid-2"
+                guesser_sid = "sid-2" if drawer_sid == "sid-1" else "sid-1"
+                drawer = sockets[drawer_sid]
+                guesser = sockets[guesser_sid]
+                expected_round = turn // 2 + 1
+
+                choose = drawer.receive_json()
+                assert choose["type"] == "choose_word"
+                word = choose["payload"]["choices"][0]
+                chosen_words.append(word)
+
+                _send(drawer, "pick_word", {"index": 0})
+                assert drawer.receive_json() == {
+                    "type": "your_word",
+                    "payload": {"word": word},
+                }
+                drawer_turn = drawer.receive_json()
+                guesser_turn = guesser.receive_json()
+                assert drawer_turn == guesser_turn
+                assert drawer_turn["type"] == "turn_started"
+                turn_payload = drawer_turn["payload"]
+                assert turn_payload["round"] == expected_round
+                assert turn_payload["total_rounds"] == 2
+                assert turn_payload["drawer_sid"] == drawer_sid
+                assert turn_payload["pattern"] == build_pattern(word, [])
+                assert word not in json.dumps(guesser_turn)
+
+                if turn == 0:
+                    _send(host, "update_settings", {"draw_time": 50})
+                    locked = host.receive_json()
+                    assert locked["type"] == "error"
+                    assert locked["payload"]["code"] == "settings_locked"
+
+                _send(guesser, "guess", {"text": word})
+                result = guesser.receive_json()
+                assert result == {
+                    "type": "guess_result",
+                    "payload": {"result": "correct"},
+                }
+                drawer_guessed = drawer.receive_json()
+                drawer_scores = drawer.receive_json()
+                drawer_ended = drawer.receive_json()
+                guesser_guessed = guesser.receive_json()
+                guesser_scores = guesser.receive_json()
+                guesser_ended = guesser.receive_json()
+                assert (
+                    drawer_guessed
+                    == guesser_guessed
+                    == {
+                        "type": "player_guessed",
+                        "payload": {"sid": guesser_sid},
+                    }
+                )
+                assert drawer_scores == guesser_scores
+                assert drawer_ended == guesser_ended
+                assert drawer_scores["type"] == "score_update"
+                assert drawer_ended["type"] == "turn_ended"
+                ended_payload = drawer_ended["payload"]
+                assert ended_payload["word"] == word
+                deltas = ended_payload["deltas"]
+                assert deltas[drawer_sid] == 80
+                assert 100 <= deltas[guesser_sid] <= 500
+                for sid in cumulative:
+                    cumulative[sid] += deltas[sid]
+                assert drawer_scores["payload"]["scores"] == cumulative
+                assert ended_payload["scores"] == cumulative
+
+            assert len(chosen_words) == 4
+            assert len(set(chosen_words)) == 4
+
+            host_ended = host.receive_json()
+            second_ended = second.receive_json()
+            assert host_ended == second_ended
+            assert host_ended["type"] == "game_ended"
+            ranking = host_ended["payload"]["ranking"]
+            assert {entry["sid"] for entry in ranking} == {"sid-1", "sid-2"}
+            assert {entry["sid"]: entry["score"] for entry in ranking} == cumulative
+            ordered_scores = [entry["score"] for entry in ranking]
+            assert ordered_scores == sorted(ordered_scores, reverse=True)
+            for entry in ranking:
+                expected_rank = 1 + sum(
+                    1 for score in ordered_scores if score > entry["score"]
+                )
+                assert entry["rank"] == expected_rank
+
+            host_state = host.receive_json()
+            second_state = second.receive_json()
+            for state, sid in ((host_state, "sid-1"), (second_state, "sid-2")):
+                assert state["type"] == "room_state"
+                state_payload = state["payload"]
+                assert state_payload["you"] == sid
+                assert state_payload["phase"] == "lobby"
+                assert state_payload["round"] is None
+                assert state_payload["total_rounds"] is None
+                assert state_payload["drawer_sid"] is None
+                assert state_payload["pattern"] is None
+                assert state_payload["word"] is None
+                assert state_payload["ends_at_ms"] is None
+                assert state_payload["scores"] == {"sid-1": 0, "sid-2": 0}
+                assert {
+                    player["sid"]: player["score"]
+                    for player in state_payload["players"]
+                } == {"sid-1": 0, "sid-2": 0}
+                assert state_payload["settings"]["rounds"] == 2
+
+            room = _get_room(client, app)
+            assert room.phase == "lobby"
+            assert room.game is None
+
+            _send(host, "update_settings", {"rounds": 4})
+            for socket in (host, second):
+                updated = socket.receive_json()
+                assert updated["type"] == "settings_updated"
+                assert updated["payload"]["rounds"] == 4
+            assert _get_room(client, app).settings.rounds == 4
 
 
 def test_host_leaving_during_game_broadcasts_player_left_host_changed_and_game_ended(
