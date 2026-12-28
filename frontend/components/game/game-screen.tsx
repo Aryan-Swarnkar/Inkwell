@@ -1,5 +1,6 @@
 "use client";
 
+import { DrawingRound } from "@/components/canvas/drawing-round";
 import { ChatPanel, ChatSheet } from "@/components/chat/chat-panel";
 import { CanvasSheet } from "@/components/game/canvas-sheet";
 import { PlayerListPanel } from "@/components/game/player-list-panel";
@@ -140,6 +141,12 @@ export function GameScreen({
 
           {game.phase === "game_end" && game.ranking !== null ? (
             <Podium ranking={game.ranking} remainingMs={remainingMs} />
+          ) : game.phase === "drawing" ? (
+            <DrawingRound
+              key={game.turnKey ?? "drawing"}
+              readOnly={!isDrawer}
+              ariaLabel={`Drawing canvas. ${announcement}`}
+            />
           ) : (
             <CanvasSheet ariaLabel={`Drawing canvas. ${announcement}`}>
               {game.phase === "choosing_word" ? (
@@ -172,8 +179,9 @@ export function GameScreen({
             </CanvasSheet>
           )}
 
-          {/* Reserved strip for drawing tools in unit 11. */}
-          <div aria-hidden="true" className="h-12 shrink-0" />
+          {game.phase !== "drawing" ? (
+            <div aria-hidden="true" className="h-12 shrink-0" />
+          ) : null}
         </section>
 
         <aside

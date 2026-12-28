@@ -24,6 +24,7 @@ export interface GameState {
   round: number | null;
   totalRounds: number | null;
   drawerSid: string | null;
+  turnKey: string | null;
   pattern: string | null;
   word: string | null;
   choices: string[] | null;
@@ -58,6 +59,7 @@ export const initialGameState: GameState = {
   round: null,
   totalRounds: null,
   drawerSid: null,
+  turnKey: null,
   pattern: null,
   word: null,
   choices: null,
@@ -81,6 +83,10 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         round: payload.round,
         totalRounds: payload.total_rounds,
         drawerSid: payload.drawer_sid,
+        turnKey:
+          payload.phase === "drawing"
+            ? `${payload.round}:${payload.drawer_sid}`
+            : null,
         pattern: payload.pattern,
         word: payload.word,
         choices: payload.choices,
@@ -101,6 +107,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         round: 1,
         totalRounds: action.payload.total_rounds,
         drawerSid: null,
+        turnKey: null,
         pattern: null,
         word: null,
         choices: null,
@@ -116,6 +123,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       return {
         ...state,
         phase: "choosing_word",
+        turnKey: null,
         pattern: null,
         word: null,
         choices: action.payload.choices,
@@ -135,6 +143,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         round: action.payload.round,
         totalRounds: action.payload.total_rounds,
         drawerSid: action.payload.drawer_sid,
+        turnKey: `${action.payload.round}:${action.payload.drawer_sid}`,
         pattern: action.payload.pattern,
         word: isDrawer ? state.word : null,
         choices: null,
@@ -165,6 +174,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       return {
         ...state,
         phase: "turn_end",
+        turnKey: null,
         pattern: null,
         word: action.payload.word,
         choices: null,
@@ -185,6 +195,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       return {
         ...state,
         phase: "game_end",
+        turnKey: null,
         ranking: action.payload.ranking,
         turnResult: null,
         endsAtMs: action.payload.ends_at_ms,
