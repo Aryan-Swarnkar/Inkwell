@@ -82,17 +82,19 @@ class PickWordMessage(BaseModel):
     payload: PickWordPayload
 
 
-class GuessPayload(BaseModel):
+class SendMessagePayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    text: str = Field(max_length=100)
+    # Length is validated by app.game.chat so empty/too-long text returns the
+    # domain error codes instead of `invalid_message`.
+    text: str
 
 
-class GuessMessage(BaseModel):
+class SendMessage(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    type: Literal["guess"] = "guess"
-    payload: GuessPayload
+    type: Literal["send_message"] = "send_message"
+    payload: SendMessagePayload
 
 
 ClientMessage = Annotated[
@@ -102,7 +104,7 @@ ClientMessage = Annotated[
     | StartGameMessage
     | KickPlayerMessage
     | PickWordMessage
-    | GuessMessage,
+    | SendMessage,
     Field(discriminator="type"),
 ]
 
@@ -148,6 +150,14 @@ class RoomSettingsPayload(BaseModel):
     custom_only: bool
 
 
+class ChatMessagePayload(BaseModel):
+    id: str
+    sid: str
+    nickname: str
+    text: str
+    channel: Literal["public", "private"]
+
+
 class RoomStatePayload(BaseModel):
     code: str
     host_sid: str
@@ -164,6 +174,7 @@ class RoomStatePayload(BaseModel):
     choices: list[str] | None = None
     guessed_sids: list[str] = Field(default_factory=list)
     scores: dict[str, int] = Field(default_factory=dict)
+    chat_history: list[ChatMessagePayload] = Field(default_factory=list)
     ends_at_ms: int | None = None
     server_now_ms: int
 
@@ -300,6 +311,32 @@ class HintUpdateMessage(BaseModel):
     payload: HintUpdatePayload
 
 
+class ChatMessage(BaseModel):
+    type: Literal["chat_message"] = "chat_message"
+    payload: ChatMessagePayload
+
+
+class SystemMessagePayload(BaseModel):
+    id: str
+    kind: Literal["guessed"]
+    text: str
+
+
+class SystemMessage(BaseModel):
+    type: Literal["system_message"] = "system_message"
+    payload: SystemMessagePayload
+
+
+class MutedPayload(BaseModel):
+    until_ms: int
+    server_now_ms: int
+
+
+class MutedMessage(BaseModel):
+    type: Literal["muted"] = "muted"
+    payload: MutedPayload
+
+
 class RankingEntryPayload(BaseModel):
     sid: str
     nickname: str
@@ -335,6 +372,9 @@ ServerMessage = (
     | PlayerGuessedMessage
     | ScoreUpdateMessage
     | HintUpdateMessage
+    | ChatMessage
+    | SystemMessage
+    | MutedMessage
     | GameEndedMessage
 )
 
@@ -346,7 +386,7 @@ CLIENT_MESSAGE_TYPES = frozenset(
         "start_game",
         "kick_player",
         "pick_word",
-        "guess",
+        "send_message",
     }
 )
 _CLIENT_MESSAGE_ADAPTER: TypeAdapter[ClientMessage] = TypeAdapter(ClientMessage)

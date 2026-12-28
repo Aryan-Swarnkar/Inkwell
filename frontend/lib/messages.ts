@@ -80,13 +80,13 @@ export interface PickWordMessage {
   payload: PickWordPayload;
 }
 
-export interface GuessPayload {
+export interface SendMessagePayload {
   text: string;
 }
 
-export interface GuessMessage {
-  type: "guess";
-  payload: GuessPayload;
+export interface SendMessage {
+  type: "send_message";
+  payload: SendMessagePayload;
 }
 
 export type ClientMessage =
@@ -96,7 +96,7 @@ export type ClientMessage =
   | StartGameMessage
   | KickPlayerMessage
   | PickWordMessage
-  | GuessMessage;
+  | SendMessage;
 
 export interface PingMessage {
   type: "ping";
@@ -131,6 +131,18 @@ export interface RoomPlayer {
   connected: boolean;
 }
 
+export type ChatChannel = "public" | "private";
+
+const CHAT_CHANNELS: readonly ChatChannel[] = ["public", "private"];
+
+export interface ChatMessagePayload {
+  id: string;
+  sid: string;
+  nickname: string;
+  text: string;
+  channel: ChatChannel;
+}
+
 export interface RoomStatePayload {
   code: string;
   host_sid: string;
@@ -147,6 +159,7 @@ export interface RoomStatePayload {
   choices: string[] | null;
   guessed_sids: string[];
   scores: Record<string, number>;
+  chat_history: ChatMessagePayload[];
   ends_at_ms: number | null;
   server_now_ms: number;
 }
@@ -294,6 +307,32 @@ export interface HintUpdateMessage {
   payload: HintUpdatePayload;
 }
 
+export interface ChatMessage {
+  type: "chat_message";
+  payload: ChatMessagePayload;
+}
+
+export interface SystemMessagePayload {
+  id: string;
+  kind: "guessed";
+  text: string;
+}
+
+export interface SystemMessage {
+  type: "system_message";
+  payload: SystemMessagePayload;
+}
+
+export interface MutedPayload {
+  until_ms: number;
+  server_now_ms: number;
+}
+
+export interface MutedMessage {
+  type: "muted";
+  payload: MutedPayload;
+}
+
 export interface GameEndedPayload {
   ranking: RankingEntry[];
 }
@@ -322,6 +361,9 @@ export type ServerMessage =
   | PlayerGuessedMessage
   | ScoreUpdateMessage
   | HintUpdateMessage
+  | ChatMessage
+  | SystemMessage
+  | MutedMessage
   | GameEndedMessage;
 
 export type ServerMessageType = ServerMessage["type"];
@@ -345,6 +387,9 @@ export interface ServerPayloadMap {
   player_guessed: PlayerGuessedPayload;
   score_update: ScoreUpdatePayload;
   hint_update: HintUpdatePayload;
+  chat_message: ChatMessagePayload;
+  system_message: SystemMessagePayload;
+  muted: MutedPayload;
   game_ended: GameEndedPayload;
 }
 
@@ -403,6 +448,45 @@ function parseRoomPlayers(value: unknown): RoomPlayer[] | null {
     players.push(player);
   }
   return players;
+}
+
+function isChatChannel(value: unknown): value is ChatChannel {
+  return (
+    typeof value === "string" &&
+    (CHAT_CHANNELS as readonly string[]).includes(value)
+  );
+}
+
+function parseChatMessagePayload(value: unknown): ChatMessagePayload | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const { id, sid, nickname, text, channel } = value;
+  if (
+    typeof id !== "string" ||
+    typeof sid !== "string" ||
+    typeof nickname !== "string" ||
+    typeof text !== "string" ||
+    !isChatChannel(channel)
+  ) {
+    return null;
+  }
+  return { id, sid, nickname, text, channel };
+}
+
+function parseChatHistory(value: unknown): ChatMessagePayload[] | null {
+  if (!Array.isArray(value)) {
+    return null;
+  }
+  const messages: ChatMessagePayload[] = [];
+  for (const item of value) {
+    const message = parseChatMessagePayload(item);
+    if (message === null) {
+      return null;
+    }
+    messages.push(message);
+  }
+  return messages;
 }
 
 function parseRoomSettings(value: unknown): RoomSettings | null {
@@ -493,6 +577,7 @@ function parseRoomStatePayload(
     choices,
     guessed_sids,
     scores,
+    chat_history,
     ends_at_ms,
     server_now_ms,
   } = value;
@@ -506,6 +591,7 @@ function parseRoomStatePayload(
   const parsedWord = parseNullableString(word);
   const parsedChoices = parseNullableStringArray(choices);
   const parsedGuessedSids = parseStringArray(guessed_sids);
+  const parsedChatHistory = parseChatHistory(chat_history);
   const parsedEndsAt = parseNullableInteger(ends_at_ms);
   if (
     typeof code !== "string" ||
@@ -523,6 +609,7 @@ function parseRoomStatePayload(
     parsedChoices === undefined ||
     parsedGuessedSids === null ||
     parsedScores === null ||
+    parsedChatHistory === null ||
     parsedEndsAt === undefined ||
     !isInteger(server_now_ms)
   ) {
@@ -544,6 +631,7 @@ function parseRoomStatePayload(
     choices: parsedChoices,
     guessed_sids: parsedGuessedSids,
     scores: parsedScores,
+    chat_history: parsedChatHistory,
     ends_at_ms: parsedEndsAt,
     server_now_ms,
   };
@@ -741,6 +829,41 @@ export function parseServerMessage(raw: string): ServerMessage | null {
         return null;
       }
       return { type, payload: { pattern: payload.pattern } };
+    }
+    case "chat_message": {
+      const chatMessage = parseChatMessagePayload(payload);
+      if (chatMessage === null) {
+        return null;
+      }
+      return { type, payload: chatMessage };
+    }
+    case "system_message": {
+      if (
+        typeof payload.id !== "string" ||
+        payload.kind !== "guessed" ||
+        typeof payload.text !== "string"
+      ) {
+        return null;
+      }
+      return {
+        type,
+        payload: { id: payload.id, kind: payload.kind, text: payload.text },
+      };
+    }
+    case "muted": {
+      if (
+        !isInteger(payload.until_ms) ||
+        !isInteger(payload.server_now_ms)
+      ) {
+        return null;
+      }
+      return {
+        type,
+        payload: {
+          until_ms: payload.until_ms,
+          server_now_ms: payload.server_now_ms,
+        },
+      };
     }
     case "game_ended": {
       if (!Array.isArray(payload.ranking)) {

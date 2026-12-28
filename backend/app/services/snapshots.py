@@ -1,11 +1,17 @@
 from datetime import datetime
 
+from app.game.chat import can_see_private_channel
 from app.game.events import to_ms
 from app.game.hints import build_pattern
 from app.game.models import Player, Room
 from app.game.settings import RoomSettings
 from app.game.state import PHASE_CHOOSING_WORD, PHASE_LOBBY
-from app.schemas.ws import PlayerPayload, RoomSettingsPayload, RoomStatePayload
+from app.schemas.ws import (
+    ChatMessagePayload,
+    PlayerPayload,
+    RoomSettingsPayload,
+    RoomStatePayload,
+)
 
 
 def player_payload(player: Player) -> PlayerPayload:
@@ -62,6 +68,18 @@ def build_room_state(room: Room, recipient_sid: str, now: datetime) -> RoomState
         # snapshots. Settings are locked during a game, so the lobby snapshot
         # already gave everyone the list.
         settings = settings.model_copy(update={"custom_words": []})
+    show_private = can_see_private_channel(room, recipient_sid)
+    chat_history = [
+        ChatMessagePayload(
+            id=message.id,
+            sid=message.sid,
+            nickname=message.nickname,
+            text=message.text,
+            channel=message.channel,
+        )
+        for message in room.chat
+        if message.channel == "public" or show_private
+    ]
     return RoomStatePayload(
         code=room.code,
         host_sid=room.host_sid,
@@ -78,6 +96,7 @@ def build_room_state(room: Room, recipient_sid: str, now: datetime) -> RoomState
         choices=choices,
         guessed_sids=guessed_sids,
         scores={sid: player.score for sid, player in room.players.items()},
+        chat_history=chat_history,
         ends_at_ms=ends_at_ms,
         server_now_ms=to_ms(now),
     )

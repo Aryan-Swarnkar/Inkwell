@@ -1,11 +1,16 @@
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal
 
 from app.game.guessing import GuessResult
 
 SCOPE_ALL = "all"
 SCOPE_DRAWER = "drawer"
 SCOPE_GUESSERS = "guessers"
+SCOPE_PRIVATE = "private"
+
+ChatChannel = Literal["public", "private"]
+SystemMessageKind = Literal["guessed"]
 
 
 def scope_sid(sid: str) -> str:
@@ -84,6 +89,22 @@ class RankingEntry:
 @dataclass(frozen=True, slots=True)
 class GameEndedPayload:
     ranking: tuple[RankingEntry, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ChatMessagePayload:
+    id: str
+    sid: str
+    nickname: str
+    text: str
+    channel: ChatChannel
+
+
+@dataclass(frozen=True, slots=True)
+class SystemMessagePayload:
+    id: str
+    kind: SystemMessageKind
+    text: str
 
 
 def to_ms(value: datetime) -> int:

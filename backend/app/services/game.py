@@ -3,11 +3,15 @@ from collections.abc import Callable
 from datetime import datetime
 
 from app.core.errors import RoomNotFoundError
+from app.core.profanity import censor as censor_text
 from app.game import engine
+from app.game.chat import route_message
 from app.game.events import (
     SCOPE_ALL,
     SCOPE_DRAWER,
     SCOPE_GUESSERS,
+    SCOPE_PRIVATE,
+    ChatMessagePayload,
     ChooseWordPayload,
     Event,
     GameEndedPayload,
@@ -16,6 +20,7 @@ from app.game.events import (
     HintUpdatePayload,
     PlayerGuessedPayload,
     ScoreUpdatePayload,
+    SystemMessagePayload,
     TurnEndedPayload,
     TurnStartedPayload,
     YourWordPayload,
@@ -25,6 +30,7 @@ from app.game.lobby import validate_start_game
 from app.game.models import Player, Room
 from app.game.state import PHASE_DRAWING, PHASE_LOBBY
 from app.schemas.ws import (
+    ChatMessage,
     ChooseWordMessage,
     GameEndedMessage,
     GameStartedMessage,
@@ -35,10 +41,12 @@ from app.schemas.ws import (
     RoomStateMessage,
     ScoreUpdateMessage,
     ServerMessage,
+    SystemMessage,
     TurnEndedMessage,
     TurnStartedMessage,
     YourWordMessage,
 )
+from app.schemas.ws import ChatMessagePayload as ChatMessageSchemaPayload
 from app.schemas.ws import ChooseWordPayload as ChooseWordSchemaPayload
 from app.schemas.ws import GameEndedPayload as GameEndedSchemaPayload
 from app.schemas.ws import GameStartedPayload as GameStartedSchemaPayload
@@ -46,6 +54,7 @@ from app.schemas.ws import GuessResultPayload as GuessResultSchemaPayload
 from app.schemas.ws import HintUpdatePayload as HintUpdateSchemaPayload
 from app.schemas.ws import PlayerGuessedPayload as PlayerGuessedSchemaPayload
 from app.schemas.ws import ScoreUpdatePayload as ScoreUpdateSchemaPayload
+from app.schemas.ws import SystemMessagePayload as SystemMessageSchemaPayload
 from app.schemas.ws import TurnEndedPayload as TurnEndedSchemaPayload
 from app.schemas.ws import TurnStartedPayload as TurnStartedSchemaPayload
 from app.schemas.ws import YourWordPayload as YourWordSchemaPayload
@@ -112,6 +121,26 @@ def _to_server_message(event: Event) -> ServerMessage:
         assert isinstance(payload, HintUpdatePayload)
         return HintUpdateMessage(
             payload=HintUpdateSchemaPayload(pattern=payload.pattern)
+        )
+    if event.type == "chat_message":
+        assert isinstance(payload, ChatMessagePayload)
+        return ChatMessage(
+            payload=ChatMessageSchemaPayload(
+                id=payload.id,
+                sid=payload.sid,
+                nickname=payload.nickname,
+                text=payload.text,
+                channel=payload.channel,
+            )
+        )
+    if event.type == "system_message":
+        assert isinstance(payload, SystemMessagePayload)
+        return SystemMessage(
+            payload=SystemMessageSchemaPayload(
+                id=payload.id,
+                kind=payload.kind,
+                text=payload.text,
+            )
         )
     if event.type == "game_ended":
         assert isinstance(payload, GameEndedPayload)
@@ -249,6 +278,12 @@ class GameService:
                     for sid in list(room.players):
                         if sid != room.game.drawer_sid:
                             await self._manager.send_to_room(room.code, sid, message)
+            elif event.scope == SCOPE_PRIVATE:
+                if room.game is not None:
+                    allowed = {room.game.drawer_sid, *room.game.guessed}
+                    for sid in list(room.players):
+                        if sid in allowed:
+                            await self._manager.send_to_room(room.code, sid, message)
             elif event.scope.startswith("sid:"):
                 await self._manager.send_to_room(room.code, event.scope[4:], message)
 
@@ -291,14 +326,14 @@ class GameService:
         except KeyError as exc:
             raise RoomNotFoundError() from exc
 
-    async def guess(self, room_code: str, actor_sid: str, text: str) -> None:
+    async def send_message(self, room_code: str, actor_sid: str, text: str) -> None:
         try:
             async with self._store.lock(room_code):
                 room = await self._store.get(room_code)
                 if room is None:
                     raise RoomNotFoundError()
                 now = self._now()
-                events = engine.guess(room, actor_sid, text, now)
+                events = route_message(room, actor_sid, text, now, censor=censor_text)
                 self._sync_runner_locked(room)
                 await self._dispatch_locked(room, events, now)
         except KeyError as exc:

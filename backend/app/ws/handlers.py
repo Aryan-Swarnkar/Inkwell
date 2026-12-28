@@ -5,15 +5,17 @@ from app.schemas.ws import (
     EmptyPayload,
     ErrorMessage,
     ErrorPayload,
-    GuessPayload,
     HelloOkMessage,
     HelloOkPayload,
     KickPlayerPayload,
+    MutedMessage,
+    MutedPayload,
     PickWordPayload,
     PlayerKickedMessage,
     PlayerKickedPayload,
     PlayerLeftMessage,
     PlayerLeftPayload,
+    SendMessagePayload,
     SettingsUpdatedMessage,
     UpdateSettingsPayload,
 )
@@ -100,9 +102,35 @@ async def handle_pick_word(ctx: HandlerContext, payload: PickWordPayload) -> Non
         await _reply_error(ctx, exc.code, exc.message)
 
 
-@register_handler("guess")
-async def handle_guess(ctx: HandlerContext, payload: GuessPayload) -> None:
+@register_handler("send_message")
+async def handle_send_message(ctx: HandlerContext, payload: SendMessagePayload) -> None:
+    decision = ctx.chat_limiter.check()
+    if decision.kind == "muted":
+        await ctx.reply(
+            MutedMessage(
+                payload=MutedPayload(
+                    until_ms=decision.until_ms,
+                    server_now_ms=decision.server_now_ms,
+                )
+            )
+        )
+        return
+    if decision.kind == "rate_limited":
+        closed = await ctx.record_strike(
+            "rate_limited", "You are sending messages too quickly."
+        )
+        if decision.mute_started and not closed:
+            await ctx.reply(
+                MutedMessage(
+                    payload=MutedPayload(
+                        until_ms=decision.until_ms,
+                        server_now_ms=decision.server_now_ms,
+                    )
+                )
+            )
+        return
+
     try:
-        await ctx.game_service.guess(ctx.room, ctx.identity.sid, payload.text)
+        await ctx.game_service.send_message(ctx.room, ctx.identity.sid, payload.text)
     except GameRuleError as exc:
         await _reply_error(ctx, exc.code, exc.message)

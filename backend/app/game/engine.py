@@ -29,7 +29,6 @@ from app.game.events import (
 from app.game.guessing import (
     DRAWER_POINTS_PER_GUESS,
     GUESS_CORRECT,
-    judge_guess,
     score_guess,
 )
 from app.game.hints import build_pattern, plan_reveals
@@ -325,12 +324,8 @@ def _guess_points(room: Room, game: GameState, now: datetime) -> int:
     return score_guess(min(time_left, draw_time), draw_time)
 
 
-def guess(
-    room: Room,
-    actor_sid: str,
-    text: str,
-    now: datetime,
-) -> list[Event]:
+def apply_correct_guess(room: Room, actor_sid: str, now: datetime) -> list[Event]:
+    """Apply a guess already judged correct, returning its result and score events."""
     game = room.game
     if game is None or room.phase != PHASE_DRAWING or game.word is None:
         raise WrongPhaseError("Guesses are only accepted while someone is drawing.")
@@ -341,15 +336,11 @@ def guess(
     if actor_sid in game.guessed:
         raise NotAllowedError("You already guessed this word.")
 
-    result = judge_guess(text, game.word)
     result_event = Event(
         scope=scope_sid(actor_sid),
         type="guess_result",
-        payload=GuessResultPayload(result=result),
+        payload=GuessResultPayload(result=GUESS_CORRECT),
     )
-    if result != GUESS_CORRECT:
-        return [result_event]
-
     points = _guess_points(room, game, now)
     game.guessed[actor_sid] = points
     room.players[actor_sid].score += points

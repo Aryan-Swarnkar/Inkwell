@@ -48,6 +48,9 @@ function createHandlerMap(): HandlerMap {
     player_guessed: new Set(),
     score_update: new Set(),
     hint_update: new Set(),
+    chat_message: new Set(),
+    system_message: new Set(),
+    muted: new Set(),
     game_ended: new Set(),
   };
 }
@@ -229,6 +232,27 @@ export function connect(code: string): RoomSocket {
       case "hint_update": {
         const payload = message.payload;
         for (const handler of [...handlers.hint_update]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "chat_message": {
+        const payload = message.payload;
+        for (const handler of [...handlers.chat_message]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "system_message": {
+        const payload = message.payload;
+        for (const handler of [...handlers.system_message]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "muted": {
+        const payload = message.payload;
+        for (const handler of [...handlers.muted]) {
           handler(payload);
         }
         break;

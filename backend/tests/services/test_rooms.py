@@ -238,3 +238,28 @@ async def test_update_settings_stays_locked_outside_lobby(
     updated = await service.update_settings(CODE, "host", {"rounds": 4})
     assert updated.rounds == 4
     await store.close()
+
+
+@pytest.mark.asyncio
+async def test_join_room_censors_nickname_before_duplicate_suffix(
+    settings: Settings,
+) -> None:
+    store = InMemoryRoomStore()
+    room = Room(code=CODE, host_sid="", created_at=datetime.now(UTC))
+    await store.create(room)
+    service = RoomsService(store, settings)
+
+    first = await service.join_room(CODE, _identity("first", "Shit Head"))
+    second = await service.join_room(CODE, _identity("second", "Shit Head"))
+
+    assert first.joined_player is not None
+    assert first.joined_player.nickname == "**** Head"
+    assert second.joined_player is not None
+    assert second.joined_player.nickname == "**** Head (2)"
+    assert room.players["first"].nickname == "**** Head"
+    assert room.players["second"].nickname == "**** Head (2)"
+
+    rejoined = await service.join_room(CODE, _identity("first", "Shit Head"))
+    assert rejoined.joined_player is None
+    assert room.players["first"].nickname == "**** Head"
+    await store.close()

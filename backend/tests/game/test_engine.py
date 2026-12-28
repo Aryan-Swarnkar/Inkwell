@@ -4,9 +4,11 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.game import engine
+from app.game import chat, engine
 from app.game.errors import NotAllowedError, NotDrawerError, WrongPhaseError
 from app.game.events import (
+    SCOPE_PRIVATE,
+    ChatMessagePayload,
     ChooseWordPayload,
     Event,
     GameEndedPayload,
@@ -15,6 +17,7 @@ from app.game.events import (
     HintUpdatePayload,
     PlayerGuessedPayload,
     ScoreUpdatePayload,
+    SystemMessagePayload,
     TurnEndedPayload,
     TurnStartedPayload,
     YourWordPayload,
@@ -392,17 +395,23 @@ def test_correct_guess_scores_guesser_and_drawer_and_ends_turn_early() -> None:
     room = _room("p1", "p2", draw_time=80)
     _start_drawing_with_word(room, "apple", random.Random(0))
 
-    events = engine.guess(room, "p2", "  APPLE!  ", BASE)
+    events = chat.route_message(room, "p2", "  APPLE!  ", BASE)
 
     assert _types(events) == [
         "guess_result",
+        "system_message",
         "player_guessed",
         "score_update",
         "turn_ended",
     ]
-    result_event, guessed_event, score_event, ended_event = events
+    result_event, system_event, guessed_event, score_event, ended_event = events
     assert result_event.scope == "sid:p2"
     assert _payload(result_event, GuessResultPayload).result == "correct"
+    assert system_event.scope == "all"
+    system_payload = _payload(system_event, SystemMessagePayload)
+    assert system_payload.kind == "guessed"
+    assert system_payload.text == "P2 guessed the word"
+    assert system_payload.id
     assert guessed_event.scope == "all"
     assert _payload(guessed_event, PlayerGuessedPayload).sid == "p2"
     assert score_event.scope == "all"
@@ -418,6 +427,7 @@ def test_correct_guess_scores_guesser_and_drawer_and_ends_turn_early() -> None:
     assert room.phase == "turn_end"
     assert room.game is not None
     assert room.game.phase_deadline == BASE + timedelta(seconds=6)
+    assert list(room.chat) == []
 
 
 @pytest.mark.parametrize(
@@ -428,7 +438,7 @@ def test_guess_scoring_uses_remaining_time(elapsed: int, expected_points: int) -
     room = _room("p1", "p2", draw_time=80)
     _start_drawing_with_word(room, "apple", random.Random(1))
 
-    events = engine.guess(room, "p2", "apple", BASE + timedelta(seconds=elapsed))
+    events = chat.route_message(room, "p2", "apple", BASE + timedelta(seconds=elapsed))
 
     score_event = next(event for event in events if event.type == "score_update")
     assert _payload(score_event, ScoreUpdatePayload).scores == {
@@ -445,83 +455,119 @@ def test_drawer_scores_each_guesser_and_turn_ends_when_all_guessed() -> None:
     room = _room("p1", "p2", "p3", draw_time=80)
     _start_drawing_with_word(room, "apple", random.Random(2))
 
-    first = engine.guess(room, "p2", "apple", BASE)
+    first = chat.route_message(room, "p2", "apple", BASE)
 
-    assert _types(first) == ["guess_result", "player_guessed", "score_update"]
-    assert _payload(first[2], ScoreUpdatePayload).scores == {
+    assert _types(first) == [
+        "guess_result",
+        "system_message",
+        "player_guessed",
+        "score_update",
+    ]
+    first_score = next(event for event in first if event.type == "score_update")
+    assert _payload(first_score, ScoreUpdatePayload).scores == {
         "p1": 80,
         "p2": 500,
         "p3": 0,
     }
     assert room.phase == "drawing"
 
-    second = engine.guess(room, "p3", "apple", BASE + timedelta(seconds=40))
+    second = chat.route_message(room, "p3", "apple", BASE + timedelta(seconds=40))
 
     assert _types(second) == [
         "guess_result",
+        "system_message",
         "player_guessed",
         "score_update",
         "turn_ended",
     ]
-    assert _payload(second[2], ScoreUpdatePayload).scores == {
+    second_score = next(event for event in second if event.type == "score_update")
+    assert _payload(second_score, ScoreUpdatePayload).scores == {
         "p1": 160,
         "p2": 500,
         "p3": 300,
     }
-    ended = _payload(second[3], TurnEndedPayload)
+    ended_event = next(event for event in second if event.type == "turn_ended")
+    ended = _payload(ended_event, TurnEndedPayload)
     assert ended.deltas == {"p1": 160, "p2": 500, "p3": 300}
     assert ended.scores == {"p1": 160, "p2": 500, "p3": 300}
     assert room.phase == "turn_end"
 
 
-def test_close_and_wrong_guesses_reply_only_to_sender_and_allow_retry() -> None:
+def test_close_guess_is_sender_only_and_wrong_guess_is_public_chat() -> None:
     room = _room("p1", "p2", "p3", draw_time=80)
     _start_drawing_with_word(room, "apple", random.Random(3))
 
-    for text, expected in [("apples", "close"), ("zzzz", "wrong")]:
-        events = engine.guess(room, "p2", text, BASE)
+    close_events = chat.route_message(room, "p2", "apples", BASE)
+    assert _types(close_events) == ["guess_result"]
+    assert close_events[0].scope == "sid:p2"
+    assert _payload(close_events[0], GuessResultPayload).result == "close"
+    assert room.players["p2"].score == 0
+    assert room.phase == "drawing"
+    assert room.game is not None
+    assert room.game.guessed == {}
+    assert list(room.chat) == []
 
-        assert _types(events) == ["guess_result"]
-        assert events[0].scope == "sid:p2"
-        assert _payload(events[0], GuessResultPayload).result == expected
-        assert room.players["p2"].score == 0
-        assert room.phase == "drawing"
-        assert room.game is not None
-        assert room.game.guessed == {}
+    wrong_events = chat.route_message(room, "p2", "zzzz", BASE)
+    assert _types(wrong_events) == ["chat_message"]
+    assert wrong_events[0].scope == "all"
+    wrong_payload = _payload(wrong_events[0], ChatMessagePayload)
+    assert wrong_payload.sid == "p2"
+    assert wrong_payload.nickname == "P2"
+    assert wrong_payload.text == "zzzz"
+    assert wrong_payload.channel == "public"
+    assert room.players["p2"].score == 0
+    assert room.phase == "drawing"
+    assert room.game.guessed == {}
+    assert [message.text for message in room.chat] == ["zzzz"]
 
-    retry = engine.guess(room, "p2", "APPLE", BASE)
-    assert _types(retry) == ["guess_result", "player_guessed", "score_update"]
+    retry = chat.route_message(room, "p2", "APPLE", BASE)
+    assert _types(retry) == [
+        "guess_result",
+        "system_message",
+        "player_guessed",
+        "score_update",
+    ]
     assert _payload(retry[0], GuessResultPayload).result == "correct"
     assert room.players["p2"].score == 500
 
 
-def test_guess_rejects_wrong_phase_drawer_non_player_and_already_guessed() -> None:
+def test_message_routing_by_phase_and_role_and_non_player_rejected() -> None:
     room = _room("p1", "p2", "p3", draw_time=80)
     rng = random.Random(4)
     _use_pool(room, "apple", "zebra", "yacht")
     _start(room, rng)
 
-    with pytest.raises(WrongPhaseError) as exc_info:
-        engine.guess(room, "p2", "apple", BASE)
-    assert exc_info.value.code == "wrong_phase"
+    lobby_like = chat.route_message(room, "p2", "hello", BASE)
+    assert _types(lobby_like) == ["chat_message"]
+    assert lobby_like[0].scope == "all"
+    assert _payload(lobby_like[0], ChatMessagePayload).channel == "public"
 
     assert room.game is not None
     index = room.game.choices.index("apple")
     engine.pick_word(room, "p1", index, BASE, rng)
 
-    with pytest.raises(NotAllowedError) as exc_info:
-        engine.guess(room, "p1", "apple", BASE)
-    assert exc_info.value.code == "not_allowed"
+    drawer_message = chat.route_message(room, "p1", "drawer note", BASE)
+    assert _types(drawer_message) == ["chat_message"]
+    assert drawer_message[0].scope == SCOPE_PRIVATE
+    assert _payload(drawer_message[0], ChatMessagePayload).channel == "private"
 
     with pytest.raises(NotAllowedError) as exc_info:
-        engine.guess(room, "ghost", "apple", BASE)
+        chat.route_message(room, "ghost", "apple", BASE)
     assert exc_info.value.code == "not_allowed"
 
-    engine.guess(room, "p2", "apple", BASE)
-    with pytest.raises(NotAllowedError) as exc_info:
-        engine.guess(room, "p2", "apple", BASE)
-    assert exc_info.value.code == "not_allowed"
+    correct = chat.route_message(room, "p2", "apple", BASE)
+    assert _types(correct)[0] == "guess_result"
+
+    guessed_message = chat.route_message(room, "p2", "nice", BASE)
+    assert _types(guessed_message) == ["chat_message"]
+    assert guessed_message[0].scope == SCOPE_PRIVATE
+    assert _payload(guessed_message[0], ChatMessagePayload).channel == "private"
     assert room.phase == "drawing"
+    assert [message.channel for message in room.chat] == [
+        "public",
+        "private",
+        "private",
+    ]
 
 
 def test_mid_turn_joiner_is_required_before_turn_ends_early() -> None:
@@ -533,26 +579,33 @@ def test_mid_turn_joiner_is_required_before_turn_ends_early() -> None:
     assert engine.handle_player_joined(room, late) == []
     assert late.score == 0
 
-    first = engine.guess(room, "p2", "apple", BASE)
-    assert _types(first) == ["guess_result", "player_guessed", "score_update"]
+    first = chat.route_message(room, "p2", "apple", BASE)
+    assert _types(first) == [
+        "guess_result",
+        "system_message",
+        "player_guessed",
+        "score_update",
+    ]
     assert room.phase == "drawing"
 
-    second = engine.guess(room, "p3", "apple", BASE + timedelta(seconds=40))
+    second = chat.route_message(room, "p3", "apple", BASE + timedelta(seconds=40))
     assert _types(second) == [
         "guess_result",
+        "system_message",
         "player_guessed",
         "score_update",
         "turn_ended",
     ]
     assert room.phase == "turn_end"
-    ended = _payload(second[3], TurnEndedPayload)
+    ended_event = next(event for event in second if event.type == "turn_ended")
+    ended = _payload(ended_event, TurnEndedPayload)
     assert ended.scores == {"p1": 160, "p2": 500, "p3": 300}
 
 
 def test_leaver_is_removed_from_required_guessers() -> None:
     room = _room("p1", "p2", "p3", draw_time=80)
     _start_drawing_with_word(room, "apple", random.Random(6))
-    first = engine.guess(room, "p2", "apple", BASE)
+    first = chat.route_message(room, "p2", "apple", BASE)
     assert "turn_ended" not in _types(first)
 
     room.players.pop("p3")
@@ -610,6 +663,6 @@ def test_short_word_plans_no_reveals_and_wrong_phase_ignores_hints() -> None:
     assert engine.reveal_next_hint(room) == []
     assert room.game.revealed_indices == []
 
-    engine.guess(room, "p2", "cat", BASE)
+    chat.route_message(room, "p2", "cat", BASE)
     assert room.phase == "turn_end"
     assert engine.reveal_next_hint(room) == []

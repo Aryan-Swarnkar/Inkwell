@@ -3,6 +3,7 @@ import logging
 import time
 from collections import deque
 from contextlib import suppress
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, WebSocket
 from starlette.websockets import WebSocketDisconnect, WebSocketDisconnected
@@ -10,6 +11,7 @@ from starlette.websockets import WebSocketDisconnect, WebSocketDisconnected
 from app.core.auth import identity_from_cookies
 from app.core.config import Settings
 from app.core.errors import RoomFullError, RoomNotFoundError
+from app.core.rate_limit import ChatLimiter
 from app.game.lobby import KickedFromRoomError
 from app.game.rooms import normalize_code
 from app.schemas.ws import (
@@ -131,6 +133,20 @@ async def room_socket(websocket: WebSocket, code: str) -> None:
         # Register before sending so a replacement socket closes the old one
         # with 4006 and the old socket's cleanup sees it is no longer current.
         await manager.connect(room_code, identity.sid, websocket)
+        strikes: deque[float] = deque()
+
+        async def record_strike(error_code: str, error_message: str) -> bool:
+            now = time.monotonic()
+            while strikes and now - strikes[0] >= STRIKE_WINDOW_SECONDS:
+                strikes.popleft()
+            strikes.append(now)
+
+            delivered = await _send_error(websocket, error_code, error_message)
+            if len(strikes) >= MAX_STRIKES:
+                await _safe_close(websocket, WS_CLOSE_TOO_MANY_STRIKES)
+                return True
+            return not delivered
+
         ctx = HandlerContext(
             identity=identity,
             room=room_code,
@@ -139,6 +155,9 @@ async def room_socket(websocket: WebSocket, code: str) -> None:
             websocket=websocket,
             rooms_service=rooms_service,
             game_service=game_service,
+            # Limiter state is per connection and dropped when this socket exits.
+            chat_limiter=ChatLimiter(lambda: datetime.now(UTC)),
+            record_strike=record_strike,
         )
         if not await _send_message(
             websocket, RoomStateMessage(payload=join_outcome.room_state)
@@ -155,20 +174,7 @@ async def room_socket(websocket: WebSocket, code: str) -> None:
             identity.expires_at.timestamp() - time.time(),
         )
         last_activity = time.monotonic()
-        strikes: deque[float] = deque()
         ping_frame = encode_server_message(PingMessage(payload=EmptyPayload()))
-
-        async def record_strike(error_code: str, error_message: str) -> bool:
-            now = time.monotonic()
-            while strikes and now - strikes[0] >= STRIKE_WINDOW_SECONDS:
-                strikes.popleft()
-            strikes.append(now)
-
-            delivered = await _send_error(websocket, error_code, error_message)
-            if len(strikes) >= MAX_STRIKES:
-                await _safe_close(websocket, WS_CLOSE_TOO_MANY_STRIKES)
-                return True
-            return not delivered
 
         async def receive_loop() -> None:
             nonlocal last_activity

@@ -2,7 +2,7 @@ import json
 import random
 from datetime import UTC, datetime, timedelta
 
-from app.game import engine
+from app.game import chat, engine
 from app.game.events import SCOPE_DRAWER
 from app.game.hints import build_pattern
 from app.game.models import Player, Room
@@ -76,7 +76,7 @@ def test_serialized_guesser_traffic_before_turn_end_hides_word() -> None:
         events.extend(engine.pick_word(room, "p1", index, BASE, rng))
         events.extend(engine.reveal_next_hint(room))
         events.extend(engine.reveal_next_hint(room))
-        events.extend(engine.guess(room, "p2", "PINEAPPLE", BASE))
+        events.extend(chat.route_message(room, "p2", "PINEAPPLE", BASE))
         assert room.phase == "drawing"
         assert "turn_ended" not in [event.type for event in events]
 
@@ -103,5 +103,53 @@ def test_serialized_guesser_traffic_before_turn_end_hides_word() -> None:
         assert len(hint_payloads) == 2
         assert all(pattern.count("_") >= 7 for pattern in hint_payloads)
         assert hint_payloads[0] != hint_payloads[1]
+    finally:
+        set_builtin_words(previous)
+
+
+def test_room_state_filters_chat_history_by_private_channel_access() -> None:
+    previous = get_builtin_words()
+    set_builtin_words(POOL)
+    try:
+        room = _room("p1", "p2", "p3")
+        rng = random.Random(3)
+        engine.start_game(room, BASE, rng)
+        assert room.game is not None
+        index = room.game.choices.index("pineapple")
+
+        chat.route_message(room, "p3", "lobby-ish note", BASE)
+        engine.pick_word(room, "p1", index, BASE, rng)
+        chat.route_message(room, "p1", "drawer secret", BASE)
+        chat.route_message(room, "p2", "pineapple", BASE)
+        chat.route_message(room, "p2", "guessed secret", BASE)
+        chat.route_message(room, "p3", "public wrong", BASE)
+
+        drawer_state = build_room_state(room, "p1", BASE)
+        guessed_state = build_room_state(room, "p2", BASE)
+        guesser_state = build_room_state(room, "p3", BASE)
+
+        assert [(m.text, m.channel) for m in drawer_state.chat_history] == [
+            ("lobby-ish note", "public"),
+            ("drawer secret", "private"),
+            ("guessed secret", "private"),
+            ("public wrong", "public"),
+        ]
+        assert [(m.text, m.channel) for m in guessed_state.chat_history] == [
+            (m.text, m.channel) for m in drawer_state.chat_history
+        ]
+        assert [(m.text, m.channel) for m in guesser_state.chat_history] == [
+            ("lobby-ish note", "public"),
+            ("public wrong", "public"),
+        ]
+        serialized_guesser = RoomStateMessage(payload=guesser_state).model_dump_json()
+        assert "secret" not in serialized_guesser
+        assert "pineapple" not in serialized_guesser
+
+        # Once the turn is over nobody is currently allowed in the private
+        # channel, so private history drops out of every snapshot.
+        chat.route_message(room, "p3", "pineapple", BASE + timedelta(seconds=1))
+        assert room.phase == "turn_end"
+        ended_state = build_room_state(room, "p2", BASE)
+        assert all(m.channel == "public" for m in ended_state.chat_history)
     finally:
         set_builtin_words(previous)

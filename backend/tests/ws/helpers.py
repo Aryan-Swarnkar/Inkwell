@@ -38,5 +38,6 @@ def assert_lobby_room_state(
         "choices": None,
         "guessed_sids": [],
         "scores": {player["sid"]: player["score"] for player in players},
+        "chat_history": [],
         "ends_at_ms": None,
     }

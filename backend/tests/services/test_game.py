@@ -167,7 +167,7 @@ async def test_guess_uses_injected_clock_and_updates_scores() -> None:
     assert runner is not None
     assert runner.hint_task_count >= 1
 
-    await service.guess(CODE, "guest", word)
+    await service.send_message(CODE, "guest", word)
 
     assert room.phase == "turn_end"
     assert room.players["host"].score == 80

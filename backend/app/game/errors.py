@@ -36,3 +36,19 @@ class NotAllowedError(GameRuleError):
 
     def __init__(self, message: str = "You cannot do that right now.") -> None:
         super().__init__(message)
+
+
+class EmptyMessageError(GameRuleError):
+    code = "empty_message"
+
+    def __init__(self, message: str = "Type a message first.") -> None:
+        super().__init__(message)
+
+
+class MessageTooLongError(GameRuleError):
+    code = "message_too_long"
+
+    def __init__(
+        self, message: str = "Messages can be 100 characters at most."
+    ) -> None:
+        super().__init__(message)

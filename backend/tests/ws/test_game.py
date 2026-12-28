@@ -225,21 +225,33 @@ def test_correct_guess_updates_both_scores_ends_turn_and_hides_word(
             guesser_traffic.append(second.receive_json())
             assert guesser_traffic[-1]["type"] == "turn_started"
 
-            _send(second, "guess", {"text": "zzzz"})
-            wrong = second.receive_json()
-            assert wrong == {
-                "type": "guess_result",
-                "payload": {"result": "wrong"},
-            }
-            guesser_traffic.append(wrong)
+            _send(second, "send_message", {"text": "zzzz"})
+            host_wrong = host.receive_json()
+            second_wrong = second.receive_json()
+            assert host_wrong == second_wrong
+            assert host_wrong["type"] == "chat_message"
+            assert host_wrong["payload"]["sid"] == "sid-2"
+            assert host_wrong["payload"]["nickname"] == "Second"
+            assert host_wrong["payload"]["text"] == "zzzz"
+            assert host_wrong["payload"]["channel"] == "public"
+            assert host_wrong["payload"]["id"]
+            guesser_traffic.append(second_wrong)
 
-            _send(second, "guess", {"text": "  PINEAPPLE!  "})
+            _send(second, "send_message", {"text": "  PINEAPPLE!  "})
             correct = second.receive_json()
             assert correct == {
                 "type": "guess_result",
                 "payload": {"result": "correct"},
             }
             guesser_traffic.append(correct)
+            host_system = host.receive_json()
+            second_system = second.receive_json()
+            assert host_system == second_system
+            assert host_system["type"] == "system_message"
+            assert host_system["payload"]["kind"] == "guessed"
+            assert host_system["payload"]["text"] == "Second guessed the word"
+            assert host_system["payload"]["id"]
+            guesser_traffic.append(second_system)
 
             host_guessed = host.receive_json()
             assert host_guessed == {
@@ -271,7 +283,7 @@ def test_correct_guess_updates_both_scores_ends_turn_and_hides_word(
 
             serialized_before_end = json.dumps(guesser_traffic).lower()
             assert "pineapple" not in serialized_before_end
-            assert "zzzz" not in serialized_before_end
+            assert "zzzz" in serialized_before_end
 
             room = _get_room(client, app)
             assert room.phase == "turn_end"
@@ -280,9 +292,14 @@ def test_correct_guess_updates_both_scores_ends_turn_and_hides_word(
             assert {sid: player.score for sid, player in room.players.items()} == (
                 scores
             )
+            assert [(message.text, message.channel) for message in room.chat] == [
+                ("zzzz", "public")
+            ]
 
 
-def test_forged_guesses_are_rejected(app: FastAPI, client: TestClient) -> None:
+def test_send_message_routes_by_phase_and_role_and_validates(
+    app: FastAPI, client: TestClient
+) -> None:
     _insert_room(client, app)
 
     with client.websocket_connect(
@@ -301,6 +318,17 @@ def test_forged_guesses_are_rejected(app: FastAPI, client: TestClient) -> None:
                 assert host.receive_json()["type"] == "player_joined"
                 assert second.receive_json()["type"] == "player_joined"
 
+                _send(
+                    host,
+                    "update_settings",
+                    {
+                        "custom_words": ["pineapple", "banana", "cherry"],
+                        "custom_only": True,
+                    },
+                )
+                for socket in (host, second, third):
+                    assert socket.receive_json()["type"] == "settings_updated"
+
                 _send(host, "start_game", {})
                 for socket in (host, second, third):
                     assert socket.receive_json()["type"] == "game_started"
@@ -309,46 +337,354 @@ def test_forged_guesses_are_rejected(app: FastAPI, client: TestClient) -> None:
                     assert choosing["payload"]["phase"] == "choosing_word"
                 choose = host.receive_json()
                 assert choose["type"] == "choose_word"
-                word = choose["payload"]["choices"][0]
+                assert sorted(choose["payload"]["choices"]) == [
+                    "banana",
+                    "cherry",
+                    "pineapple",
+                ]
+                index = choose["payload"]["choices"].index("pineapple")
 
-                _send(second, "guess", {"text": word})
-                wrong_phase = second.receive_json()
-                assert wrong_phase["type"] == "error"
-                assert wrong_phase["payload"]["code"] == "wrong_phase"
+                _send(third, "send_message", {"text": "hello"})
+                for socket in (host, second, third):
+                    public = socket.receive_json()
+                    assert public["type"] == "chat_message"
+                    assert public["payload"]["text"] == "hello"
+                    assert public["payload"]["channel"] == "public"
+                    assert public["payload"]["sid"] == "sid-3"
 
-                _send(host, "pick_word", {"index": 0})
+                _send(host, "pick_word", {"index": index})
                 assert host.receive_json() == {
                     "type": "your_word",
-                    "payload": {"word": word},
+                    "payload": {"word": "pineapple"},
                 }
-                assert host.receive_json()["type"] == "turn_started"
-                assert second.receive_json()["type"] == "turn_started"
-                assert third.receive_json()["type"] == "turn_started"
+                for socket in (host, second, third):
+                    assert socket.receive_json()["type"] == "turn_started"
 
-                _send(host, "guess", {"text": word})
-                drawer_error = host.receive_json()
-                assert drawer_error["type"] == "error"
-                assert drawer_error["payload"]["code"] == "not_allowed"
+                _send(host, "send_message", {"text": "drawer note"})
+                drawer_private = host.receive_json()
+                assert drawer_private["type"] == "chat_message"
+                assert drawer_private["payload"]["sid"] == "sid-1"
+                assert drawer_private["payload"]["text"] == "drawer note"
+                assert drawer_private["payload"]["channel"] == "private"
 
-                _send(second, "guess", {"text": "x" * 101})
+                _send(third, "send_message", {"text": "wrong guess"})
+                for socket in (host, second, third):
+                    wrong_guess = socket.receive_json()
+                    assert wrong_guess["type"] == "chat_message"
+                    assert wrong_guess["payload"]["sid"] == "sid-3"
+                    assert wrong_guess["payload"]["text"] == "wrong guess"
+                    assert wrong_guess["payload"]["channel"] == "public"
+
+                _send(second, "send_message", {"text": "x" * 101})
                 too_long = second.receive_json()
                 assert too_long["type"] == "error"
-                assert too_long["payload"]["code"] == "invalid_message"
+                assert too_long["payload"]["code"] == "message_too_long"
 
-                _send(second, "guess", {"text": word})
+                _send(second, "send_message", {"text": "   "})
+                empty = second.receive_json()
+                assert empty["type"] == "error"
+                assert empty["payload"]["code"] == "empty_message"
+
+                _send(second, "send_message", {"text": "pineapple"})
                 assert second.receive_json() == {
                     "type": "guess_result",
                     "payload": {"result": "correct"},
                 }
+                system_by_socket = {}
+                for name, socket in (
+                    ("host", host),
+                    ("second", second),
+                    ("third", third),
+                ):
+                    system = socket.receive_json()
+                    assert system["type"] == "system_message"
+                    assert system["payload"]["kind"] == "guessed"
+                    assert system["payload"]["text"] == "Second guessed the word"
+                    system_by_socket[name] = system
+                assert (
+                    len(
+                        {
+                            message["payload"]["id"]
+                            for message in system_by_socket.values()
+                        }
+                    )
+                    == 1
+                )
                 for socket in (host, second, third):
-                    assert socket.receive_json()["type"] == "player_guessed"
+                    assert socket.receive_json() == {
+                        "type": "player_guessed",
+                        "payload": {"sid": "sid-2"},
+                    }
                     assert socket.receive_json()["type"] == "score_update"
                 assert _get_room(client, app).phase == "drawing"
 
-                _send(second, "guess", {"text": word})
-                already_guessed = second.receive_json()
-                assert already_guessed["type"] == "error"
-                assert already_guessed["payload"]["code"] == "not_allowed"
+                _send(second, "send_message", {"text": "psst"})
+                for socket in (host, second):
+                    private_after_guess = socket.receive_json()
+                    assert private_after_guess["type"] == "chat_message"
+                    assert private_after_guess["payload"]["text"] == "psst"
+                    assert private_after_guess["payload"]["channel"] == "private"
+
+                _send(host, "send_message", {"text": "drawer hint"})
+                for socket in (host, second):
+                    private_drawer = socket.receive_json()
+                    assert private_drawer["type"] == "chat_message"
+                    assert private_drawer["payload"]["text"] == "drawer hint"
+                    assert private_drawer["payload"]["channel"] == "private"
+
+                # Third never guessed, so the next frame it sees is the public
+                # message it sent itself, not either private message.
+                _send(third, "send_message", {"text": "still here"})
+                for socket in (host, second, third):
+                    public_again = socket.receive_json()
+                    assert public_again["type"] == "chat_message"
+                    assert public_again["payload"]["text"] == "still here"
+                    assert public_again["payload"]["channel"] == "public"
+
+                room = _get_room(client, app)
+                assert [(m.text, m.channel) for m in room.chat] == [
+                    ("hello", "public"),
+                    ("drawer note", "private"),
+                    ("wrong guess", "public"),
+                    ("psst", "private"),
+                    ("drawer hint", "private"),
+                    ("still here", "public"),
+                ]
+
+
+def test_close_guess_is_sender_only_and_secret_word_never_leaks(
+    app: FastAPI, client: TestClient
+) -> None:
+    _insert_room(client, app)
+
+    with client.websocket_connect(
+        f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
+    ) as host:
+        assert host.receive_json()["type"] == "room_state"
+        with client.websocket_connect(
+            f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
+        ) as second:
+            assert second.receive_json()["type"] == "room_state"
+            assert host.receive_json()["type"] == "player_joined"
+            with client.websocket_connect(
+                f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-3", "Third")
+            ) as third:
+                assert third.receive_json()["type"] == "room_state"
+                assert host.receive_json()["type"] == "player_joined"
+                assert second.receive_json()["type"] == "player_joined"
+
+                _send(
+                    host,
+                    "update_settings",
+                    {
+                        "custom_words": ["pineapple", "banana", "cherry"],
+                        "custom_only": True,
+                    },
+                )
+                for socket in (host, second, third):
+                    assert socket.receive_json()["type"] == "settings_updated"
+
+                _send(host, "start_game", {})
+                for name, socket in (
+                    ("host", host),
+                    ("second", second),
+                    ("third", third),
+                ):
+                    assert socket.receive_json()["type"] == "game_started"
+                    choosing = socket.receive_json()
+                    assert choosing["type"] == "room_state"
+                    if name != "host":
+                        assert "pineapple" not in json.dumps(choosing).lower()
+                choose = host.receive_json()
+                index = choose["payload"]["choices"].index("pineapple")
+
+                _send(host, "pick_word", {"index": index})
+                assert host.receive_json() == {
+                    "type": "your_word",
+                    "payload": {"word": "pineapple"},
+                }
+                non_drawer_frames: list[dict[str, Any]] = []
+                assert host.receive_json()["type"] == "turn_started"
+                second_turn = second.receive_json()
+                third_turn = third.receive_json()
+                assert second_turn == third_turn
+                assert second_turn["type"] == "turn_started"
+                non_drawer_frames.extend([second_turn, third_turn])
+
+                # Close guess: only the sender receives guess_result, and the
+                # text is never broadcast or stored.
+                _send(second, "send_message", {"text": "pineappl"})
+                close = second.receive_json()
+                assert close == {
+                    "type": "guess_result",
+                    "payload": {"result": "close"},
+                }
+                non_drawer_frames.append(close)
+
+                # A following public message makes sure no hidden frame sits
+                # between the close guess and the next public event.
+                _send(third, "send_message", {"text": "hmm"})
+                for socket in (host, second, third):
+                    public = socket.receive_json()
+                    assert public["type"] == "chat_message"
+                    assert public["payload"]["text"] == "hmm"
+                    assert public["payload"]["channel"] == "public"
+                    if socket is not host:
+                        non_drawer_frames.append(public)
+
+                room = _get_room(client, app)
+                assert [message.text for message in room.chat] == ["hmm"]
+
+                # Correct guess by second; capture every frame before turn_end.
+                _send(second, "send_message", {"text": "pineapple"})
+                correct = second.receive_json()
+                assert correct == {
+                    "type": "guess_result",
+                    "payload": {"result": "correct"},
+                }
+                non_drawer_frames.append(correct)
+                host_system = host.receive_json()
+                second_system = second.receive_json()
+                third_system = third.receive_json()
+                assert host_system == second_system == third_system
+                assert host_system["type"] == "system_message"
+                non_drawer_frames.extend([second_system, third_system])
+                for socket in (host, second, third):
+                    guessed = socket.receive_json()
+                    scores = socket.receive_json()
+                    assert guessed["type"] == "player_guessed"
+                    assert scores["type"] == "score_update"
+                    if socket is not host:
+                        non_drawer_frames.extend([guessed, scores])
+                # One guesser is still guessing, so the turn stays open.
+                assert _get_room(client, app).phase == "drawing"
+                assert "pineapple" not in json.dumps(non_drawer_frames).lower()
+
+
+def test_late_joiner_gets_filtered_chat_history(
+    app: FastAPI, client: TestClient
+) -> None:
+    _insert_room(client, app)
+
+    with client.websocket_connect(
+        f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
+    ) as host:
+        host.receive_json()
+        with client.websocket_connect(
+            f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
+        ) as second:
+            second.receive_json()
+            host.receive_json()
+            _send(
+                host,
+                "update_settings",
+                {
+                    "custom_words": ["pineapple", "banana", "cherry"],
+                    "custom_only": True,
+                },
+            )
+            host.receive_json()
+            second.receive_json()
+            _send(host, "start_game", {})
+            for socket in (host, second):
+                assert socket.receive_json()["type"] == "game_started"
+                assert socket.receive_json()["type"] == "room_state"
+            choose = host.receive_json()
+            word = choose["payload"]["choices"][0]
+            _send(host, "pick_word", {"index": 0})
+            assert host.receive_json()["type"] == "your_word"
+            for socket in (host, second):
+                assert socket.receive_json()["type"] == "turn_started"
+
+            _send(host, "send_message", {"text": "drawer only"})
+            assert host.receive_json()["payload"]["channel"] == "private"
+            _send(second, "send_message", {"text": "public guess"})
+            for socket in (host, second):
+                wrong = socket.receive_json()
+                assert wrong["payload"]["text"] == "public guess"
+                assert wrong["payload"]["channel"] == "public"
+
+            with client.websocket_connect(
+                f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-3", "Late")
+            ) as late:
+                state = late.receive_json()
+                assert state["type"] == "room_state"
+                history = state["payload"]["chat_history"]
+                assert [(m["text"], m["channel"]) for m in history] == [
+                    ("public guess", "public")
+                ]
+                assert word not in json.dumps(state).lower()
+                assert "drawer only" not in json.dumps(state)
+                assert host.receive_json()["type"] == "player_joined"
+                assert second.receive_json()["type"] == "player_joined"
+
+
+def test_chat_rate_limit_strikes_mute_and_profanity_masking(
+    app: FastAPI, client: TestClient
+) -> None:
+    _insert_room(client, app)
+
+    with client.websocket_connect(
+        f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Shit Head")
+    ) as host:
+        state = host.receive_json()
+        assert state["type"] == "room_state"
+        assert state["payload"]["players"][0]["nickname"] == "**** Head"
+
+        with client.websocket_connect(
+            f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Shit Head")
+        ) as second:
+            second_state = second.receive_json()
+            assert second_state["payload"]["players"][1]["nickname"] == (
+                "**** Head (2)"
+            )
+            assert host.receive_json()["type"] == "player_joined"
+
+            for index in range(5):
+                _send(
+                    host,
+                    "send_message",
+                    {"text": "fuck this shit"}
+                    if index == 0
+                    else {"text": f"spam {index}"},
+                )
+                for socket in (host, second):
+                    chat_frame = socket.receive_json()
+                    assert chat_frame["type"] == "chat_message"
+                    if index == 0:
+                        assert chat_frame["payload"]["text"] == "**** this ****"
+                    else:
+                        assert chat_frame["payload"]["text"] == f"spam {index}"
+
+            for _ in range(2):
+                _send(host, "send_message", {"text": "too fast"})
+                limited = host.receive_json()
+                assert limited == {
+                    "type": "error",
+                    "payload": {
+                        "code": "rate_limited",
+                        "message": "You are sending messages too quickly.",
+                    },
+                }
+
+            _send(host, "send_message", {"text": "too fast"})
+            third_strike = host.receive_json()
+            assert third_strike["type"] == "error"
+            assert third_strike["payload"]["code"] == "rate_limited"
+            muted = host.receive_json()
+            assert muted["type"] == "muted"
+            assert muted["payload"]["until_ms"] > muted["payload"]["server_now_ms"]
+
+            _send(host, "send_message", {"text": "still muted"})
+            muted_again = host.receive_json()
+            assert muted_again["type"] == "muted"
+            assert muted_again["payload"]["until_ms"] == muted["payload"]["until_ms"]
+
+            # The rate limiter belongs to host's connection only; second can
+            # still send.
+            _send(second, "send_message", {"text": "allowed"})
+            assert host.receive_json()["payload"]["text"] == "allowed"
+            assert second.receive_json()["payload"]["text"] == "allowed"
 
 
 def test_hint_updates_reach_guessers_only_and_late_joiner_gets_pattern(
@@ -520,12 +856,21 @@ def test_full_game_end_to_end_scores_game_end_lobby_and_settings_lock(
                     assert locked["type"] == "error"
                     assert locked["payload"]["code"] == "settings_locked"
 
-                _send(guesser, "guess", {"text": word})
+                _send(guesser, "send_message", {"text": word})
                 result = guesser.receive_json()
                 assert result == {
                     "type": "guess_result",
                     "payload": {"result": "correct"},
                 }
+                drawer_system = drawer.receive_json()
+                guesser_system = guesser.receive_json()
+                assert drawer_system == guesser_system
+                guesser_nickname = "Host" if guesser_sid == "sid-1" else "Second"
+                assert drawer_system["type"] == "system_message"
+                assert drawer_system["payload"]["kind"] == "guessed"
+                assert drawer_system["payload"]["text"] == (
+                    f"{guesser_nickname} guessed the word"
+                )
                 drawer_guessed = drawer.receive_json()
                 drawer_scores = drawer.receive_json()
                 drawer_ended = drawer.receive_json()

@@ -9,6 +9,7 @@ from fastapi import Request
 from app.core.auth import Identity
 from app.core.config import Settings
 from app.core.errors import RoomFullError, RoomNotFoundError, RoomsFullError
+from app.core.profanity import censor
 from app.game.events import Event
 from app.game.lobby import KickedFromRoomError, kick_player
 from app.game.models import Player, Room
@@ -130,7 +131,9 @@ class RoomsService:
                         room,
                         Player(
                             sid=identity.sid,
-                            nickname=identity.nickname,
+                            # Censor before add_player adds any duplicate suffix,
+                            # so " (2)" is appended after masking.
+                            nickname=censor(identity.nickname),
                             joined_at=now,
                             account_id=identity.account_id,
                             connected=True,
