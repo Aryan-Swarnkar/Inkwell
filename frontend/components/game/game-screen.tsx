@@ -1,18 +1,22 @@
 "use client";
 
+import { ChatPanel, ChatSheet } from "@/components/chat/chat-panel";
 import { CanvasSheet } from "@/components/game/canvas-sheet";
 import { PlayerListPanel } from "@/components/game/player-list-panel";
 import { PlayerStrip } from "@/components/game/player-strip";
 import { TopBar } from "@/components/game/top-bar";
 import { WordChoice } from "@/components/game/word-choice";
 import type { RoomPhase, RoomStatePayload } from "@/lib/messages";
+import type { ChatState } from "@/lib/use-chat";
 import { useRemainingMs } from "@/lib/use-countdown";
 import type { GameState } from "@/lib/use-game";
 
 export interface GameScreenProps {
   room: RoomStatePayload;
   game: GameState;
+  chat: ChatState;
   onPickWord: (index: number) => void;
+  onSendMessage: (text: string) => boolean;
 }
 
 /**
@@ -60,18 +64,43 @@ function buildAnnouncement(
   }
 }
 
-export function GameScreen({ room, game, onPickWord }: GameScreenProps) {
+export function GameScreen({
+  room,
+  game,
+  chat,
+  onPickWord,
+  onSendMessage,
+}: GameScreenProps) {
   const remainingMs = useRemainingMs(game.endsAtMs, game.serverOffsetMs);
+  const chatMutedRemainingMs = useRemainingMs(
+    chat.mutedUntilMs,
+    chat.mutedServerOffsetMs
+  );
   const drawer =
     room.players.find((player) => player.sid === game.drawerSid) ?? null;
   const drawerName = drawer?.nickname ?? "Someone";
   const isDrawer = game.drawerSid !== null && game.drawerSid === room.you;
+  const hasGuessed = game.guessed.has(room.you);
   const announcement = buildAnnouncement(
     game.phase,
     drawerName,
     game.word,
     announcementSeconds(game.phase, remainingMs)
   );
+  const chatPlaceholder =
+    game.phase === "drawing"
+      ? isDrawer || hasGuessed
+        ? "Chat with players who guessed"
+        : "Type your guess"
+      : "Say something";
+  const chatPanelProps = {
+    entries: chat.entries,
+    placeholder: chatPlaceholder,
+    mutedRemainingMs: chatMutedRemainingMs,
+    inputError: chat.inputError,
+    guessFeedback: chat.guessFeedback,
+    onSend: onSendMessage,
+  };
 
   return (
     <main className="flex flex-1 flex-col">
@@ -87,7 +116,7 @@ export function GameScreen({ room, game, onPickWord }: GameScreenProps) {
         {announcement}
       </p>
 
-      <div className="mx-auto grid w-full max-w-[1440px] flex-1 grid-cols-1 content-start gap-4 px-4 py-4 sm:px-6 lg:grid-cols-[15rem_minmax(0,1fr)_20rem]">
+      <div className="mx-auto grid w-full max-w-[1440px] flex-1 grid-cols-1 content-start gap-4 px-4 pt-4 pb-20 sm:px-6 lg:grid-cols-[15rem_minmax(0,1fr)_20rem] lg:pb-4">
         <aside aria-label="Players and scores" className="hidden lg:block">
           <PlayerListPanel
             players={room.players}
@@ -123,14 +152,16 @@ export function GameScreen({ room, game, onPickWord }: GameScreenProps) {
 
         <aside
           aria-label="Chat"
-          className="hidden min-h-64 flex-col rounded-lg bg-paper ring-1 ring-border lg:flex"
+          className="hidden min-h-0 max-h-[calc(100svh-10rem)] flex-col overflow-hidden rounded-lg bg-paper ring-1 ring-border lg:flex"
         >
-          <div className="border-b border-border px-4 py-3">
+          <div className="shrink-0 border-b border-border px-4 py-3">
             <h2 className="text-sm font-medium text-foreground">Chat</h2>
           </div>
-          <div className="flex-1" />
+          <ChatPanel {...chatPanelProps} />
         </aside>
       </div>
+
+      <ChatSheet {...chatPanelProps} />
     </main>
   );
 }

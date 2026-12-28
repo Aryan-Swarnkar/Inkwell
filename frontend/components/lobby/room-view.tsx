@@ -17,11 +17,13 @@ export function RoomView({ code }: { code: string }) {
     status,
     room,
     game,
+    chat,
     closeCode,
     updateSettings,
     kickPlayer,
     startGame,
     pickWord,
+    sendMessage,
   } = useRoom(code);
 
   if (status === "closed") {
@@ -42,7 +44,15 @@ export function RoomView({ code }: { code: string }) {
   }
 
   if (game.phase !== "lobby") {
-    return <GameScreen room={room} game={game} onPickWord={pickWord} />;
+    return (
+      <GameScreen
+        room={room}
+        game={game}
+        chat={chat}
+        onPickWord={pickWord}
+        onSendMessage={sendMessage}
+      />
+    );
   }
 
   return (

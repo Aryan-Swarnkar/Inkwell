@@ -8,6 +8,7 @@ import type {
   SettingsPatch,
 } from "@/lib/messages";
 import { SETTINGS_ERROR_CODES } from "@/lib/settings";
+import { CHAT_ERROR_CODES, useChat, type ChatState } from "@/lib/use-chat";
 import { useGame, type GameState } from "@/lib/use-game";
 import { connect, type RoomSocket } from "@/lib/ws";
 
@@ -17,12 +18,14 @@ export interface RoomConnectionState {
   status: RoomStatus;
   room: RoomStatePayload | null;
   game: GameState;
+  chat: ChatState;
   closeCode: number | null;
   closeReason: string | null;
   updateSettings: (patch: SettingsPatch) => Promise<void>;
   kickPlayer: (sid: string) => Promise<void>;
   startGame: () => Promise<void>;
   pickWord: (index: number) => boolean;
+  sendMessage: (text: string) => boolean;
 }
 
 interface InternalState {
@@ -71,6 +74,7 @@ export function useRoom(code: string | null): RoomConnectionState {
   const socketRef = useRef<RoomSocket | null>(null);
   const pendingActionsRef = useRef<PendingAction[]>([]);
   const { game, dispatch: dispatchGame } = useGame();
+  const { chat, dispatch: dispatchChat } = useChat();
 
   const rejectAllPending = useCallback(() => {
     const pending = pendingActionsRef.current.splice(0);
@@ -158,6 +162,21 @@ export function useRoom(code: string | null): RoomConnectionState {
     return socket.send({ type: "pick_word", payload: { index } });
   }, []);
 
+  const sendMessage = useCallback(
+    (text: string): boolean => {
+      const socket = socketRef.current;
+      if (socket === null) {
+        return false;
+      }
+      const sent = socket.send({ type: "send_message", payload: { text } });
+      if (sent) {
+        dispatchChat({ type: "send_attempt" });
+      }
+      return sent;
+    },
+    [dispatchChat]
+  );
+
   useEffect(() => {
     if (code === null) {
       return;
@@ -207,6 +226,13 @@ export function useRoom(code: string | null): RoomConnectionState {
         (action) => action.errorCodes.has(payload.code),
         { ok: false, error: new Error(payload.message) }
       );
+      if (CHAT_ERROR_CODES.has(payload.code)) {
+        dispatchChat({
+          type: "chat_error",
+          code: payload.code,
+          message: payload.message,
+        });
+      }
     });
     const offRoomState = socket.on("room_state", (payload) => {
       apply((current) => ({
@@ -216,6 +242,7 @@ export function useRoom(code: string | null): RoomConnectionState {
         room: payload,
       }));
       dispatchGame({ type: "room_state", payload, receivedAt: Date.now() });
+      dispatchChat({ type: "room_state", payload });
     });
     const offPlayerJoined = socket.on("player_joined", (player) => {
       apply((current) => {
@@ -299,6 +326,7 @@ export function useRoom(code: string | null): RoomConnectionState {
     });
     const offGameStarted = socket.on("game_started", (payload) => {
       dispatchGame({ type: "game_started", payload });
+      dispatchChat({ type: "clear_feedback" });
       settlePending(
         (action) => action.kind === "start",
         { ok: true }
@@ -317,12 +345,17 @@ export function useRoom(code: string | null): RoomConnectionState {
         payload,
         receivedAt: Date.now(),
       });
+      dispatchChat({ type: "clear_feedback" });
     });
     const offYourWord = socket.on("your_word", (payload) => {
       dispatchGame({ type: "your_word", payload });
     });
     const offTurnEnded = socket.on("turn_ended", (payload) => {
       dispatchGame({ type: "turn_ended", payload });
+      dispatchChat({ type: "clear_feedback" });
+    });
+    const offGuessResult = socket.on("guess_result", (payload) => {
+      dispatchChat({ type: "guess_result", payload });
     });
     const offPlayerGuessed = socket.on("player_guessed", (payload) => {
       dispatchGame({ type: "player_guessed", payload });
@@ -333,8 +366,18 @@ export function useRoom(code: string | null): RoomConnectionState {
     const offHintUpdate = socket.on("hint_update", (payload) => {
       dispatchGame({ type: "hint_update", payload });
     });
+    const offChatMessage = socket.on("chat_message", (payload) => {
+      dispatchChat({ type: "chat_message", payload });
+    });
+    const offSystemMessage = socket.on("system_message", (payload) => {
+      dispatchChat({ type: "system_message", payload });
+    });
+    const offMuted = socket.on("muted", (payload) => {
+      dispatchChat({ type: "muted", payload, receivedAt: Date.now() });
+    });
     const offGameEnded = socket.on("game_ended", (payload) => {
       dispatchGame({ type: "game_ended", payload });
+      dispatchChat({ type: "clear_feedback" });
     });
 
     return () => {
@@ -353,9 +396,13 @@ export function useRoom(code: string | null): RoomConnectionState {
       offTurnStarted();
       offYourWord();
       offTurnEnded();
+      offGuessResult();
       offPlayerGuessed();
       offScoreUpdate();
       offHintUpdate();
+      offChatMessage();
+      offSystemMessage();
+      offMuted();
       offGameEnded();
       if (socketRef.current === socket) {
         socketRef.current = null;
@@ -363,19 +410,21 @@ export function useRoom(code: string | null): RoomConnectionState {
       rejectAllPending();
       socket.close();
     };
-  }, [code, rejectAllPending, dispatchGame]);
+  }, [code, rejectAllPending, dispatchGame, dispatchChat]);
 
   if (code === null || state.code !== code) {
     return {
       status: "connecting",
       room: null,
       game,
+      chat,
       closeCode: null,
       closeReason: null,
       updateSettings,
       kickPlayer,
       startGame,
       pickWord,
+      sendMessage,
     };
   }
 
@@ -383,11 +432,13 @@ export function useRoom(code: string | null): RoomConnectionState {
     status: state.status,
     room: state.room,
     game,
+    chat,
     closeCode: state.closeCode,
     closeReason: state.closeReason,
     updateSettings,
     kickPlayer,
     startGame,
     pickWord,
+    sendMessage,
   };
 }
