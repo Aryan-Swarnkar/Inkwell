@@ -1,14 +1,12 @@
-import { CANVAS_HEIGHT, CANVAS_WIDTH, DEFAULT_INK } from "./constants";
+import { CANVAS_HEIGHT, CANVAS_WIDTH } from "./constants";
+import { floodFill } from "./flood-fill";
 import type { Operation, Point } from "./operations";
-import { rgbaToCss, type CanvasPalette, type Rgba } from "./palette";
-
-function inkColor(palette: CanvasPalette, ink: number): Rgba {
-  const index = Math.min(
-    palette.inks.length - 1,
-    Math.max(0, Math.trunc(ink))
-  );
-  return palette.inks[index] ?? palette.inks[DEFAULT_INK];
-}
+import {
+  resolveInk,
+  rgbaToCss,
+  type CanvasPalette,
+  type Rgba,
+} from "./palette";
 
 function drawStroke(
   ctx: CanvasRenderingContext2D,
@@ -45,7 +43,7 @@ function drawShape(
   operation: Extract<Operation, { kind: "shape" }>,
   palette: CanvasPalette
 ): void {
-  ctx.strokeStyle = rgbaToCss(inkColor(palette, operation.ink));
+  ctx.strokeStyle = rgbaToCss(resolveInk(palette, operation.ink));
   ctx.lineWidth = operation.size;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
@@ -98,7 +96,7 @@ export function renderOperation(
     case "stroke":
       drawStroke(
         ctx,
-        inkColor(palette, operation.ink),
+        resolveInk(palette, operation.ink),
         operation.size,
         operation.points
       );
@@ -109,9 +107,26 @@ export function renderOperation(
     case "shape":
       drawShape(ctx, operation, palette);
       break;
-    case "fill":
-      // Flood fill rendering is added in Part B.
+    case "fill": {
+      const image = ctx.getImageData(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+      const pixels = new Uint32Array(
+        image.data.buffer,
+        image.data.byteOffset,
+        image.data.byteLength / 4
+      );
+      const changed = floodFill(
+        pixels,
+        CANVAS_WIDTH,
+        CANVAS_HEIGHT,
+        operation.x,
+        operation.y,
+        resolveInk(palette, operation.ink)
+      );
+      if (changed) {
+        ctx.putImageData(image, 0, 0);
+      }
       break;
+    }
     case "clear":
       ctx.fillStyle = rgbaToCss(palette.paper);
       ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);

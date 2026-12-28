@@ -4,7 +4,7 @@ import { useCallback, useState } from "react";
 
 import { DEFAULT_INK, DEFAULT_SIZE } from "./constants";
 
-export type Tool = "brush" | "eraser";
+export type Tool = "brush" | "eraser" | "fill";
 
 export interface ToolState {
   tool: Tool;

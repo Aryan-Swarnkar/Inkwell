@@ -8,9 +8,11 @@ import {
   MAX_POINTS_PER_STROKE,
   MIN_POINT_DISTANCE,
 } from "@/lib/canvas/constants";
+import { floodFill } from "@/lib/canvas/flood-fill";
 import type { Operation, Point } from "@/lib/canvas/operations";
 import {
   readCanvasPalette,
+  resolveInk,
   type CanvasPalette,
 } from "@/lib/canvas/palette";
 import { renderAll, renderOperation } from "@/lib/canvas/render";
@@ -154,21 +156,55 @@ export function DrawingCanvas({
   }, [getPalette]);
 
   function handlePointerDown(event: PointerEvent<HTMLCanvasElement>) {
-    if (readOnly || event.button !== 0) {
+    if (readOnly || event.button !== 0 || !event.isPrimary) {
       return;
     }
     if (activeRef.current !== null) {
-      return;
-    }
-    if (tool !== "brush" && tool !== "eraser") {
       return;
     }
     const canvas = overlayCanvasRef.current;
     if (!canvas) {
       return;
     }
-    event.preventDefault();
     const point = clientPoint(canvas, event.clientX, event.clientY);
+
+    if (tool === "fill") {
+      event.preventDefault();
+      const baseCanvas = baseCanvasRef.current;
+      if (!baseCanvas) {
+        return;
+      }
+      const baseCtx = baseCanvas.getContext("2d", {
+        willReadFrequently: true,
+      });
+      if (!baseCtx) {
+        return;
+      }
+      const image = baseCtx.getImageData(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+      const pixels = new Uint32Array(
+        image.data.buffer,
+        image.data.byteOffset,
+        image.data.byteLength / 4
+      );
+      const changed = floodFill(
+        pixels,
+        CANVAS_WIDTH,
+        CANVAS_HEIGHT,
+        point.x,
+        point.y,
+        resolveInk(getPalette(), ink)
+      );
+      if (!changed) {
+        return;
+      }
+      onCommit({ kind: "fill", ink, x: point.x, y: point.y });
+      return;
+    }
+
+    if (tool !== "brush" && tool !== "eraser") {
+      return;
+    }
+    event.preventDefault();
     activeRef.current = {
       pointerId: event.pointerId,
       kind: tool === "eraser" ? "erase" : "stroke",

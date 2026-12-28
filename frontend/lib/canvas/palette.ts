@@ -151,6 +151,14 @@ export function parseCssColor(input: string): Rgba {
   };
 }
 
+export function resolveInk(palette: CanvasPalette, ink: number): Rgba {
+  const index = Math.min(
+    palette.inks.length - 1,
+    Math.max(0, Math.trunc(ink))
+  );
+  return palette.inks[index] ?? palette.inks[0];
+}
+
 export function rgbaToCss({ r, g, b, a }: Rgba): string {
   if (a === 255) {
     return `rgb(${r}, ${g}, ${b})`;

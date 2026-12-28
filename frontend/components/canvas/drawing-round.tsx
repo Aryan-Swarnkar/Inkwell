@@ -12,7 +12,7 @@ export interface DrawingRoundProps {
 }
 
 export function DrawingRound({ readOnly, ariaLabel }: DrawingRoundProps) {
-  const { ops, limitReached, commit } = useCanvasOperations();
+  const { ops, limitReached, commit, undo, clear } = useCanvasOperations();
   const { tool, ink, size, setTool, setInk, setSize } = useToolState();
 
   return (
@@ -37,9 +37,14 @@ export function DrawingRound({ readOnly, ariaLabel }: DrawingRoundProps) {
             tool={tool}
             ink={ink}
             size={size}
+            canUndo={ops.length > 0}
             onToolChange={setTool}
             onInkChange={setInk}
             onSizeChange={setSize}
+            onUndo={undo}
+            onClear={() => {
+              clear();
+            }}
           />
           {limitReached ? (
             <p role="status" aria-live="polite" className="text-sm text-error">
