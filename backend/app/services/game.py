@@ -21,6 +21,7 @@ from app.game.events import (
     PlayerGuessedPayload,
     ScoreUpdatePayload,
     SystemMessagePayload,
+    ThumbsUpdatePayload,
     TurnEndedPayload,
     TurnStartedPayload,
     YourWordPayload,
@@ -42,6 +43,7 @@ from app.schemas.ws import (
     ScoreUpdateMessage,
     ServerMessage,
     SystemMessage,
+    ThumbsUpdateMessage,
     TurnEndedMessage,
     TurnStartedMessage,
     YourWordMessage,
@@ -55,6 +57,7 @@ from app.schemas.ws import HintUpdatePayload as HintUpdateSchemaPayload
 from app.schemas.ws import PlayerGuessedPayload as PlayerGuessedSchemaPayload
 from app.schemas.ws import ScoreUpdatePayload as ScoreUpdateSchemaPayload
 from app.schemas.ws import SystemMessagePayload as SystemMessageSchemaPayload
+from app.schemas.ws import ThumbsUpdatePayload as ThumbsUpdateSchemaPayload
 from app.schemas.ws import TurnEndedPayload as TurnEndedSchemaPayload
 from app.schemas.ws import TurnStartedPayload as TurnStartedSchemaPayload
 from app.schemas.ws import YourWordPayload as YourWordSchemaPayload
@@ -142,6 +145,11 @@ def _to_server_message(event: Event) -> ServerMessage:
                 text=payload.text,
             )
         )
+    if event.type == "thumbs_update":
+        assert isinstance(payload, ThumbsUpdatePayload)
+        return ThumbsUpdateMessage(
+            payload=ThumbsUpdateSchemaPayload(count=payload.count)
+        )
     if event.type == "game_ended":
         assert isinstance(payload, GameEndedPayload)
         return GameEndedMessage(
@@ -151,10 +159,13 @@ def _to_server_message(event: Event) -> ServerMessage:
                         sid=entry.sid,
                         nickname=entry.nickname,
                         score=entry.score,
+                        thumbs=entry.thumbs,
                         rank=entry.rank,
                     )
                     for entry in payload.ranking
-                ]
+                ],
+                ends_at_ms=payload.ends_at_ms,
+                server_now_ms=payload.server_now_ms,
             )
         )
     raise ValueError(f"Unknown server event type: {event.type}")
@@ -336,6 +347,17 @@ class GameService:
                 events = route_message(room, actor_sid, text, now, censor=censor_text)
                 self._sync_runner_locked(room)
                 await self._dispatch_locked(room, events, now)
+        except KeyError as exc:
+            raise RoomNotFoundError() from exc
+
+    async def thumbs_up(self, room_code: str, actor_sid: str) -> None:
+        try:
+            async with self._store.lock(room_code):
+                room = await self._store.get(room_code)
+                if room is None:
+                    raise RoomNotFoundError()
+                events = engine.cast_thumbs(room, actor_sid)
+                await self._dispatch_locked(room, events)
         except KeyError as exc:
             raise RoomNotFoundError() from exc
 

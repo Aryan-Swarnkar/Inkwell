@@ -51,6 +51,7 @@ function createHandlerMap(): HandlerMap {
     chat_message: new Set(),
     system_message: new Set(),
     muted: new Set(),
+    thumbs_update: new Set(),
     game_ended: new Set(),
   };
 }
@@ -253,6 +254,13 @@ export function connect(code: string): RoomSocket {
       case "muted": {
         const payload = message.payload;
         for (const handler of [...handlers.muted]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "thumbs_update": {
+        const payload = message.payload;
+        for (const handler of [...handlers.thumbs_update]) {
           handler(payload);
         }
         break;

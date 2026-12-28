@@ -5,7 +5,12 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.game import chat, engine
-from app.game.errors import NotAllowedError, NotDrawerError, WrongPhaseError
+from app.game.errors import (
+    AlreadyVotedError,
+    NotAllowedError,
+    NotDrawerError,
+    WrongPhaseError,
+)
 from app.game.events import (
     SCOPE_PRIVATE,
     ChatMessagePayload,
@@ -18,6 +23,7 @@ from app.game.events import (
     PlayerGuessedPayload,
     ScoreUpdatePayload,
     SystemMessagePayload,
+    ThumbsUpdatePayload,
     TurnEndedPayload,
     TurnStartedPayload,
     YourWordPayload,
@@ -26,6 +32,7 @@ from app.game.hints import build_pattern
 from app.game.lobby import NotEnoughPlayersError
 from app.game.models import Player, Room
 from app.game.settings import RoomSettings
+from app.game.state import GameState
 
 BASE = datetime(2026, 1, 1, tzinfo=UTC)
 POOL = [
@@ -365,10 +372,117 @@ def test_ranking_ties_share_rank() -> None:
 
     ranking = engine.compute_ranking(room)
 
-    assert [(entry.sid, entry.score, entry.rank) for entry in ranking] == [
-        ("p2", 500, 1),
-        ("p1", 300, 2),
-        ("p3", 300, 2),
+    assert [
+        (entry.sid, entry.score, entry.thumbs, entry.rank) for entry in ranking
+    ] == [
+        ("p2", 500, 0, 1),
+        ("p1", 300, 0, 2),
+        ("p3", 300, 0, 2),
+    ]
+
+
+def test_thumbs_vote_rules_and_updates() -> None:
+    room = _room("p1", "p2", "p3")
+    _start_drawing_with_word(room, "apple", random.Random(0))
+    assert room.game is not None
+
+    with pytest.raises(WrongPhaseError) as exc_info:
+        engine.cast_thumbs(room, "p2")
+    assert exc_info.value.code == "wrong_phase"
+
+    engine.end_turn(room, BASE + timedelta(seconds=80))
+    first = engine.cast_thumbs(room, "p2")
+    assert _types(first) == ["thumbs_update"]
+    assert first[0].scope == "all"
+    assert _payload(first[0], ThumbsUpdatePayload).count == 1
+    assert room.game.thumbs_received == {"p1": 1}
+
+    with pytest.raises(AlreadyVotedError) as exc_info:
+        engine.cast_thumbs(room, "p2")
+    assert exc_info.value.code == "already_voted"
+
+    with pytest.raises(NotAllowedError) as exc_info:
+        engine.cast_thumbs(room, "p1")
+    assert exc_info.value.code == "not_allowed"
+
+    with pytest.raises(NotAllowedError):
+        engine.cast_thumbs(room, "ghost")
+
+    second = engine.cast_thumbs(room, "p3")
+    assert _payload(second[0], ThumbsUpdatePayload).count == 2
+    assert room.game.thumbs_received == {"p1": 2}
+    assert room.game.thumbs_voters == {"p2", "p3"}
+
+
+def test_thumbs_reset_each_turn_and_accumulate_across_game() -> None:
+    room = _room("p1", "p2", "p3")
+    rng = random.Random(1)
+    _start_drawing_with_word(room, "apple", rng)
+    assert room.game is not None
+    engine.end_turn(room, BASE + timedelta(seconds=80))
+    engine.cast_thumbs(room, "p2")
+    engine.cast_thumbs(room, "p3")
+    assert room.game.thumbs_received == {"p1": 2}
+
+    next_choice = engine.advance(room, BASE + timedelta(seconds=86), rng)
+    assert _types(next_choice) == ["room_state", "choose_word"]
+    assert room.phase == "choosing_word"
+    assert room.game.drawer_sid == "p2"
+    drawing = engine.advance(room, BASE + timedelta(seconds=101), rng)
+    assert _types(drawing) == ["your_word", "turn_started"]
+    assert room.phase == "drawing"
+    assert room.game.thumbs_voters == set()
+
+    engine.end_turn(room, BASE + timedelta(seconds=181))
+    voted = engine.cast_thumbs(room, "p1")
+    assert _payload(voted[0], ThumbsUpdatePayload).count == 1
+    assert room.game.thumbs_received == {"p1": 2, "p2": 1}
+
+
+def test_thumbs_not_allowed_when_turn_had_no_drawing() -> None:
+    room = _room("p1", "p2", "p3")
+    rng = random.Random(2)
+    _start(room, rng)
+    room.players.pop("p1")
+    events = engine.handle_player_left(room, "p1", BASE)
+    assert _types(events) == ["turn_ended"]
+
+    with pytest.raises(NotAllowedError) as exc_info:
+        engine.cast_thumbs(room, "p2")
+    assert exc_info.value.code == "not_allowed"
+
+    room = _room("p1", "p2", "p3")
+    _start_drawing_with_word(room, "apple", random.Random(3))
+    previous = room.players.pop("p1")
+    assert previous.sid == "p1"
+    engine.end_turn(room, BASE + timedelta(seconds=80))
+    with pytest.raises(NotAllowedError):
+        engine.cast_thumbs(room, "p2")
+
+
+def test_ranking_tiebreak_by_thumbs_and_full_ties_share_rank() -> None:
+    room = _room("p1", "p2", "p3", "p4")
+    room.players["p1"].score = 300
+    room.players["p2"].score = 300
+    room.players["p3"].score = 300
+    room.players["p4"].score = 100
+    assert room.game is None
+    room.game = GameState(
+        round=1,
+        total_rounds=1,
+        turn_order=["p1", "p2", "p3", "p4"],
+        thumbs_received={"p1": 2, "p2": 1, "p3": 1, "p4": 5},
+    )
+
+    ranking = engine.compute_ranking(room)
+
+    assert [
+        (entry.sid, entry.score, entry.thumbs, entry.rank) for entry in ranking
+    ] == [
+        ("p1", 300, 2, 1),
+        ("p2", 300, 1, 2),
+        ("p3", 300, 1, 2),
+        ("p4", 100, 5, 4),
     ]
 
 

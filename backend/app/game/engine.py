@@ -2,6 +2,7 @@ import random
 from datetime import datetime, timedelta
 
 from app.game.errors import (
+    AlreadyVotedError,
     InvalidChoiceError,
     NotAllowedError,
     NotDrawerError,
@@ -20,6 +21,7 @@ from app.game.events import (
     PlayerGuessedPayload,
     RankingEntry,
     ScoreUpdatePayload,
+    ThumbsUpdatePayload,
     TurnEndedPayload,
     TurnStartedPayload,
     YourWordPayload,
@@ -53,26 +55,35 @@ def _scores(room: Room) -> dict[str, int]:
     return {sid: player.score for sid, player in room.players.items()}
 
 
+def _thumbs_for(room: Room, sid: str) -> int:
+    if room.game is None:
+        return 0
+    return room.game.thumbs_received.get(sid, 0)
+
+
 def compute_ranking(room: Room) -> tuple[RankingEntry, ...]:
-    """Rank players by score descending. Tied scores share a rank."""
+    """Rank by score, then total thumbs received; ties share a rank."""
     ordered = sorted(
         room.players.values(),
-        key=lambda player: -player.score,
+        key=lambda player: (-player.score, -_thumbs_for(room, player.sid)),
     )
     ranking: list[RankingEntry] = []
-    previous_score: int | None = None
+    previous_key: tuple[int, int] | None = None
     previous_rank = 0
     for index, player in enumerate(ordered, start=1):
-        rank = previous_rank if player.score == previous_score else index
+        thumbs = _thumbs_for(room, player.sid)
+        key = (player.score, thumbs)
+        rank = previous_rank if key == previous_key else index
         ranking.append(
             RankingEntry(
                 sid=player.sid,
                 nickname=player.nickname,
                 score=player.score,
+                thumbs=thumbs,
                 rank=rank,
             )
         )
-        previous_score = player.score
+        previous_key = key
         previous_rank = rank
     return tuple(ranking)
 
@@ -110,7 +121,11 @@ def _start_game_end(room: Room, now: datetime) -> list[Event]:
         Event(
             scope=SCOPE_ALL,
             type="game_ended",
-            payload=GameEndedPayload(ranking=compute_ranking(room)),
+            payload=GameEndedPayload(
+                ranking=compute_ranking(room),
+                ends_at_ms=to_ms(game.phase_deadline),
+                server_now_ms=to_ms(now),
+            ),
         )
     ]
 
@@ -135,6 +150,8 @@ def _enter_choosing_word(
     game.turn_started_at = None
     game.revealed_indices = []
     game.reveal_order = []
+    game.thumbs_voters = set()
+    game.turn_had_drawing = False
     room.phase = PHASE_CHOOSING_WORD
     deadline = now + timedelta(seconds=CHOOSING_WORD_SECONDS)
     game.phase_deadline = deadline
@@ -227,6 +244,7 @@ def _start_drawing(room: Room, now: datetime, rng: random.Random) -> list[Event]
     game.turn_started_at = now
     deadline = now + timedelta(seconds=room.settings.draw_time)
     game.phase_deadline = deadline
+    game.turn_had_drawing = True
     room.phase = PHASE_DRAWING
     order, max_reveals = plan_reveals(game.word, rng)
     game.revealed_indices = []
@@ -308,6 +326,33 @@ def end_turn(room: Room, now: datetime) -> list[Event]:
                 deltas=_turn_deltas(room),
                 scores=_scores(room),
             ),
+        )
+    ]
+
+
+def cast_thumbs(room: Room, actor_sid: str) -> list[Event]:
+    """Record one thumbs-up for the current turn's drawing."""
+    game = room.game
+    if game is None or room.phase != PHASE_TURN_END:
+        raise WrongPhaseError("You can only vote after a turn ends.")
+    if actor_sid not in room.players:
+        raise NotAllowedError("Only players in the room can vote.")
+    if actor_sid == game.drawer_sid:
+        raise NotAllowedError("The drawer cannot vote for their own drawing.")
+    if not game.turn_had_drawing or game.drawer_sid not in room.players:
+        raise NotAllowedError("There is no drawing to vote for.")
+    if actor_sid in game.thumbs_voters:
+        raise AlreadyVotedError()
+
+    game.thumbs_voters.add(actor_sid)
+    game.thumbs_received[game.drawer_sid] = (
+        game.thumbs_received.get(game.drawer_sid, 0) + 1
+    )
+    return [
+        Event(
+            scope=SCOPE_ALL,
+            type="thumbs_update",
+            payload=ThumbsUpdatePayload(count=len(game.thumbs_voters)),
         )
     ]
 

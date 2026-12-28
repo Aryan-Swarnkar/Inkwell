@@ -102,6 +102,14 @@ async def handle_pick_word(ctx: HandlerContext, payload: PickWordPayload) -> Non
         await _reply_error(ctx, exc.code, exc.message)
 
 
+@register_handler("thumbs_up")
+async def handle_thumbs_up(ctx: HandlerContext, _payload: EmptyPayload) -> None:
+    try:
+        await ctx.game_service.thumbs_up(ctx.room, ctx.identity.sid)
+    except GameRuleError as exc:
+        await _reply_error(ctx, exc.code, exc.message)
+
+
 @register_handler("send_message")
 async def handle_send_message(ctx: HandlerContext, payload: SendMessagePayload) -> None:
     decision = ctx.chat_limiter.check()

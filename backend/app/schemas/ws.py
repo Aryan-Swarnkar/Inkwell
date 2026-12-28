@@ -97,6 +97,13 @@ class SendMessage(BaseModel):
     payload: SendMessagePayload
 
 
+class ThumbsUpMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["thumbs_up"] = "thumbs_up"
+    payload: EmptyPayload
+
+
 ClientMessage = Annotated[
     HelloMessage
     | PongMessage
@@ -104,7 +111,8 @@ ClientMessage = Annotated[
     | StartGameMessage
     | KickPlayerMessage
     | PickWordMessage
-    | SendMessage,
+    | SendMessage
+    | ThumbsUpMessage,
     Field(discriminator="type"),
 ]
 
@@ -337,15 +345,27 @@ class MutedMessage(BaseModel):
     payload: MutedPayload
 
 
+class ThumbsUpdatePayload(BaseModel):
+    count: int
+
+
+class ThumbsUpdateMessage(BaseModel):
+    type: Literal["thumbs_update"] = "thumbs_update"
+    payload: ThumbsUpdatePayload
+
+
 class RankingEntryPayload(BaseModel):
     sid: str
     nickname: str
     score: int
+    thumbs: int
     rank: int
 
 
 class GameEndedPayload(BaseModel):
     ranking: list[RankingEntryPayload]
+    ends_at_ms: int
+    server_now_ms: int
 
 
 class GameEndedMessage(BaseModel):
@@ -375,6 +395,7 @@ ServerMessage = (
     | ChatMessage
     | SystemMessage
     | MutedMessage
+    | ThumbsUpdateMessage
     | GameEndedMessage
 )
 
@@ -387,6 +408,7 @@ CLIENT_MESSAGE_TYPES = frozenset(
         "kick_player",
         "pick_word",
         "send_message",
+        "thumbs_up",
     }
 )
 _CLIENT_MESSAGE_ADAPTER: TypeAdapter[ClientMessage] = TypeAdapter(ClientMessage)

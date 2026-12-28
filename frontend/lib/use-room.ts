@@ -26,6 +26,7 @@ export interface RoomConnectionState {
   startGame: () => Promise<void>;
   pickWord: (index: number) => boolean;
   sendMessage: (text: string) => boolean;
+  sendThumbsUp: () => boolean;
 }
 
 interface InternalState {
@@ -176,6 +177,18 @@ export function useRoom(code: string | null): RoomConnectionState {
     },
     [dispatchChat]
   );
+
+  const sendThumbsUp = useCallback((): boolean => {
+    const socket = socketRef.current;
+    if (socket === null) {
+      return false;
+    }
+    const sent = socket.send({ type: "thumbs_up", payload: {} });
+    if (sent) {
+      dispatchGame({ type: "thumbs_sent" });
+    }
+    return sent;
+  }, [dispatchGame]);
 
   useEffect(() => {
     if (code === null) {
@@ -375,8 +388,11 @@ export function useRoom(code: string | null): RoomConnectionState {
     const offMuted = socket.on("muted", (payload) => {
       dispatchChat({ type: "muted", payload, receivedAt: Date.now() });
     });
+    const offThumbsUpdate = socket.on("thumbs_update", (payload) => {
+      dispatchGame({ type: "thumbs_update", payload });
+    });
     const offGameEnded = socket.on("game_ended", (payload) => {
-      dispatchGame({ type: "game_ended", payload });
+      dispatchGame({ type: "game_ended", payload, receivedAt: Date.now() });
       dispatchChat({ type: "clear_feedback" });
     });
 
@@ -403,6 +419,7 @@ export function useRoom(code: string | null): RoomConnectionState {
       offChatMessage();
       offSystemMessage();
       offMuted();
+      offThumbsUpdate();
       offGameEnded();
       if (socketRef.current === socket) {
         socketRef.current = null;
@@ -425,6 +442,7 @@ export function useRoom(code: string | null): RoomConnectionState {
       startGame,
       pickWord,
       sendMessage,
+      sendThumbsUp,
     };
   }
 
@@ -440,5 +458,6 @@ export function useRoom(code: string | null): RoomConnectionState {
     startGame,
     pickWord,
     sendMessage,
+    sendThumbsUp,
   };
 }

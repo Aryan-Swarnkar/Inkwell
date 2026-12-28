@@ -38,6 +38,13 @@ class NotAllowedError(GameRuleError):
         super().__init__(message)
 
 
+class AlreadyVotedError(GameRuleError):
+    code = "already_voted"
+
+    def __init__(self, message: str = "You already voted for this drawing.") -> None:
+        super().__init__(message)
+
+
 class EmptyMessageError(GameRuleError):
     code = "empty_message"
 

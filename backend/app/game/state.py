@@ -31,3 +31,6 @@ class GameState:
     revealed_indices: list[int] = field(default_factory=list)
     reveal_order: list[int] = field(default_factory=list)
     word_pool: tuple[str, ...] = ()
+    thumbs_received: dict[str, int] = field(default_factory=dict)
+    thumbs_voters: set[str] = field(default_factory=set)
+    turn_had_drawing: bool = False

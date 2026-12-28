@@ -89,6 +89,11 @@ export interface SendMessage {
   payload: SendMessagePayload;
 }
 
+export interface ThumbsUpMessage {
+  type: "thumbs_up";
+  payload: EmptyPayload;
+}
+
 export type ClientMessage =
   | HelloMessage
   | PongMessage
@@ -96,7 +101,8 @@ export type ClientMessage =
   | StartGameMessage
   | KickPlayerMessage
   | PickWordMessage
-  | SendMessage;
+  | SendMessage
+  | ThumbsUpMessage;
 
 export interface PingMessage {
   type: "ping";
@@ -264,6 +270,7 @@ export interface RankingEntry {
   sid: string;
   nickname: string;
   score: number;
+  thumbs: number;
   rank: number;
 }
 
@@ -333,8 +340,19 @@ export interface MutedMessage {
   payload: MutedPayload;
 }
 
+export interface ThumbsUpdatePayload {
+  count: number;
+}
+
+export interface ThumbsUpdateMessage {
+  type: "thumbs_update";
+  payload: ThumbsUpdatePayload;
+}
+
 export interface GameEndedPayload {
   ranking: RankingEntry[];
+  ends_at_ms: number;
+  server_now_ms: number;
 }
 
 export interface GameEndedMessage {
@@ -364,6 +382,7 @@ export type ServerMessage =
   | ChatMessage
   | SystemMessage
   | MutedMessage
+  | ThumbsUpdateMessage
   | GameEndedMessage;
 
 export type ServerMessageType = ServerMessage["type"];
@@ -390,6 +409,7 @@ export interface ServerPayloadMap {
   chat_message: ChatMessagePayload;
   system_message: SystemMessagePayload;
   muted: MutedPayload;
+  thumbs_update: ThumbsUpdatePayload;
   game_ended: GameEndedPayload;
 }
 
@@ -641,16 +661,17 @@ function parseRankingEntry(value: unknown): RankingEntry | null {
   if (!isRecord(value)) {
     return null;
   }
-  const { sid, nickname, score, rank } = value;
+  const { sid, nickname, score, thumbs, rank } = value;
   if (
     typeof sid !== "string" ||
     typeof nickname !== "string" ||
     !isInteger(score) ||
+    !isInteger(thumbs) ||
     !isInteger(rank)
   ) {
     return null;
   }
-  return { sid, nickname, score, rank };
+  return { sid, nickname, score, thumbs, rank };
 }
 
 export function parseServerMessage(raw: string): ServerMessage | null {
@@ -865,8 +886,18 @@ export function parseServerMessage(raw: string): ServerMessage | null {
         },
       };
     }
+    case "thumbs_update": {
+      if (!isInteger(payload.count)) {
+        return null;
+      }
+      return { type, payload: { count: payload.count } };
+    }
     case "game_ended": {
-      if (!Array.isArray(payload.ranking)) {
+      if (
+        !Array.isArray(payload.ranking) ||
+        !isInteger(payload.ends_at_ms) ||
+        !isInteger(payload.server_now_ms)
+      ) {
         return null;
       }
       const ranking: RankingEntry[] = [];
@@ -877,7 +908,14 @@ export function parseServerMessage(raw: string): ServerMessage | null {
         }
         ranking.push(parsed);
       }
-      return { type, payload: { ranking } };
+      return {
+        type,
+        payload: {
+          ranking,
+          ends_at_ms: payload.ends_at_ms,
+          server_now_ms: payload.server_now_ms,
+        },
+      };
     }
     default:
       return null;

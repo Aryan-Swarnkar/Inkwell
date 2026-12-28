@@ -906,9 +906,14 @@ def test_full_game_end_to_end_scores_game_end_lobby_and_settings_lock(
             second_ended = second.receive_json()
             assert host_ended == second_ended
             assert host_ended["type"] == "game_ended"
+            assert (
+                host_ended["payload"]["ends_at_ms"]
+                > host_ended["payload"]["server_now_ms"]
+            )
             ranking = host_ended["payload"]["ranking"]
             assert {entry["sid"] for entry in ranking} == {"sid-1", "sid-2"}
             assert {entry["sid"]: entry["score"] for entry in ranking} == cumulative
+            assert all(entry["thumbs"] == 0 for entry in ranking)
             ordered_scores = [entry["score"] for entry in ranking]
             assert ordered_scores == sorted(ordered_scores, reverse=True)
             for entry in ranking:
@@ -949,6 +954,92 @@ def test_full_game_end_to_end_scores_game_end_lobby_and_settings_lock(
             assert _get_room(client, app).settings.rounds == 4
 
 
+def test_thumbs_up_only_in_turn_end_once_per_player_and_broadcasts_count(
+    app: FastAPI, client: TestClient
+) -> None:
+    _insert_room(client, app)
+
+    with client.websocket_connect(
+        f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
+    ) as host:
+        assert host.receive_json()["type"] == "room_state"
+        with client.websocket_connect(
+            f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
+        ) as second:
+            assert second.receive_json()["type"] == "room_state"
+            assert host.receive_json()["type"] == "player_joined"
+            with client.websocket_connect(
+                f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-3", "Third")
+            ) as third:
+                assert third.receive_json()["type"] == "room_state"
+                assert host.receive_json()["type"] == "player_joined"
+                assert second.receive_json()["type"] == "player_joined"
+
+                _send(host, "start_game", {})
+                for socket in (host, second, third):
+                    assert socket.receive_json()["type"] == "game_started"
+                    assert socket.receive_json()["type"] == "room_state"
+                choose = host.receive_json()
+                assert choose["type"] == "choose_word"
+                word = choose["payload"]["choices"][0]
+
+                _send(second, "thumbs_up", {})
+                wrong_phase = second.receive_json()
+                assert wrong_phase["type"] == "error"
+                assert wrong_phase["payload"]["code"] == "wrong_phase"
+
+                _send(host, "pick_word", {"index": 0})
+                assert host.receive_json()["type"] == "your_word"
+                for socket in (host, second, third):
+                    turn_started = socket.receive_json()
+                    assert turn_started["type"] == "turn_started"
+                    assert turn_started["payload"]["pattern"].count("_") > 0
+
+                _send(second, "send_message", {"text": word})
+                assert second.receive_json()["payload"]["result"] == "correct"
+                for socket in (host, second, third):
+                    assert socket.receive_json()["type"] == "system_message"
+                    assert socket.receive_json()["type"] == "player_guessed"
+                    assert socket.receive_json()["type"] == "score_update"
+
+                _send(third, "send_message", {"text": word})
+                assert third.receive_json()["payload"]["result"] == "correct"
+                for socket in (host, second, third):
+                    assert socket.receive_json()["type"] == "system_message"
+                    assert socket.receive_json()["type"] == "player_guessed"
+                    assert socket.receive_json()["type"] == "score_update"
+                    assert socket.receive_json()["type"] == "turn_ended"
+
+                _send(host, "thumbs_up", {})
+                drawer_error = host.receive_json()
+                assert drawer_error["type"] == "error"
+                assert drawer_error["payload"]["code"] == "not_allowed"
+
+                _send(second, "thumbs_up", {})
+                for socket in (host, second, third):
+                    assert socket.receive_json() == {
+                        "type": "thumbs_update",
+                        "payload": {"count": 1},
+                    }
+
+                _send(second, "thumbs_up", {})
+                repeated = second.receive_json()
+                assert repeated["type"] == "error"
+                assert repeated["payload"]["code"] == "already_voted"
+
+                _send(third, "thumbs_up", {})
+                for socket in (host, second, third):
+                    assert socket.receive_json() == {
+                        "type": "thumbs_update",
+                        "payload": {"count": 2},
+                    }
+
+                room = _get_room(client, app)
+                assert room.game is not None
+                assert room.game.thumbs_received == {"sid-1": 2}
+                assert room.game.thumbs_voters == {"sid-2", "sid-3"}
+
+
 def test_host_leaving_during_game_broadcasts_player_left_host_changed_and_game_ended(
     app: FastAPI, client: TestClient
 ) -> None:
@@ -984,19 +1075,17 @@ def test_host_leaving_during_game_broadcasts_player_left_host_changed_and_game_e
                 "payload": {"host_sid": "sid-2"},
             }
             ended = second.receive_json()
-            assert ended == {
-                "type": "game_ended",
-                "payload": {
-                    "ranking": [
-                        {
-                            "sid": "sid-2",
-                            "nickname": "Second",
-                            "score": 0,
-                            "rank": 1,
-                        }
-                    ]
-                },
-            }
+            assert ended["type"] == "game_ended"
+            assert ended["payload"]["ranking"] == [
+                {
+                    "sid": "sid-2",
+                    "nickname": "Second",
+                    "score": 0,
+                    "thumbs": 0,
+                    "rank": 1,
+                }
+            ]
+            assert ended["payload"]["ends_at_ms"] > ended["payload"]["server_now_ms"]
             assert _get_room(client, app).phase == "game_end"
         finally:
             second_cm.__exit__(None, None, None)

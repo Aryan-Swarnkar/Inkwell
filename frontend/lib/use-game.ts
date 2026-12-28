@@ -12,6 +12,7 @@ import type {
   RoomPhase,
   RoomStatePayload,
   ScoreUpdatePayload,
+  ThumbsUpdatePayload,
   TurnEndedPayload,
   TurnStartedPayload,
   YourWordPayload,
@@ -32,6 +33,8 @@ export interface GameState {
   /** server_now_ms minus the local receipt time, for offset-corrected countdowns. */
   serverOffsetMs: number;
   turnResult: TurnEndedPayload | null;
+  thumbsCount: number;
+  thumbsVoted: boolean;
   ranking: RankingEntry[] | null;
 }
 
@@ -45,7 +48,9 @@ export type GameAction =
   | { type: "player_guessed"; payload: PlayerGuessedPayload }
   | { type: "score_update"; payload: ScoreUpdatePayload }
   | { type: "turn_ended"; payload: TurnEndedPayload }
-  | { type: "game_ended"; payload: GameEndedPayload };
+  | { type: "thumbs_update"; payload: ThumbsUpdatePayload }
+  | { type: "thumbs_sent" }
+  | { type: "game_ended"; payload: GameEndedPayload; receivedAt: number };
 
 export const initialGameState: GameState = {
   phase: "lobby",
@@ -61,6 +66,8 @@ export const initialGameState: GameState = {
   endsAtMs: null,
   serverOffsetMs: 0,
   turnResult: null,
+  thumbsCount: 0,
+  thumbsVoted: false,
   ranking: null,
 };
 
@@ -82,6 +89,8 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         endsAtMs: payload.ends_at_ms,
         serverOffsetMs: payload.server_now_ms - action.receivedAt,
         turnResult: payload.phase === "turn_end" ? state.turnResult : null,
+        thumbsCount: payload.phase === "turn_end" ? state.thumbsCount : 0,
+        thumbsVoted: payload.phase === "turn_end" ? state.thumbsVoted : false,
         ranking: payload.phase === "game_end" ? state.ranking : null,
       };
     }
@@ -99,6 +108,8 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         guessed: new Set<string>(),
         endsAtMs: null,
         turnResult: null,
+        thumbsCount: 0,
+        thumbsVoted: false,
         ranking: null,
       };
     case "choose_word":
@@ -112,6 +123,8 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         endsAtMs: action.payload.ends_at_ms,
         serverOffsetMs: action.payload.server_now_ms - action.receivedAt,
         turnResult: null,
+        thumbsCount: 0,
+        thumbsVoted: false,
         ranking: null,
       };
     case "turn_started": {
@@ -129,6 +142,8 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         endsAtMs: action.payload.ends_at_ms,
         serverOffsetMs: action.payload.server_now_ms - action.receivedAt,
         turnResult: null,
+        thumbsCount: 0,
+        thumbsVoted: false,
         ranking: null,
       };
     }
@@ -156,14 +171,26 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         scores: action.payload.scores,
         endsAtMs: null,
         turnResult: action.payload,
+        thumbsCount: 0,
+        thumbsVoted: false,
       };
+    case "thumbs_update":
+      return { ...state, thumbsCount: action.payload.count };
+    case "thumbs_sent":
+      if (state.phase !== "turn_end" || state.thumbsVoted) {
+        return state;
+      }
+      return { ...state, thumbsVoted: true };
     case "game_ended":
       return {
         ...state,
         phase: "game_end",
         ranking: action.payload.ranking,
         turnResult: null,
-        endsAtMs: null,
+        endsAtMs: action.payload.ends_at_ms,
+        serverOffsetMs: action.payload.server_now_ms - action.receivedAt,
+        thumbsCount: 0,
+        thumbsVoted: false,
       };
     default:
       return state;

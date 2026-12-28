@@ -24,6 +24,7 @@ export function RoomView({ code }: { code: string }) {
     startGame,
     pickWord,
     sendMessage,
+    sendThumbsUp,
   } = useRoom(code);
 
   if (status === "closed") {
@@ -51,6 +52,7 @@ export function RoomView({ code }: { code: string }) {
         chat={chat}
         onPickWord={pickWord}
         onSendMessage={sendMessage}
+        onThumbsUp={sendThumbsUp}
       />
     );
   }

@@ -4,7 +4,9 @@ import { ChatPanel, ChatSheet } from "@/components/chat/chat-panel";
 import { CanvasSheet } from "@/components/game/canvas-sheet";
 import { PlayerListPanel } from "@/components/game/player-list-panel";
 import { PlayerStrip } from "@/components/game/player-strip";
+import { Podium } from "@/components/game/podium";
 import { TopBar } from "@/components/game/top-bar";
+import { TurnEndOverlay } from "@/components/game/turn-end-overlay";
 import { WordChoice } from "@/components/game/word-choice";
 import type { RoomPhase, RoomStatePayload } from "@/lib/messages";
 import type { ChatState } from "@/lib/use-chat";
@@ -17,6 +19,7 @@ export interface GameScreenProps {
   chat: ChatState;
   onPickWord: (index: number) => void;
   onSendMessage: (text: string) => boolean;
+  onThumbsUp: () => void;
 }
 
 /**
@@ -70,6 +73,7 @@ export function GameScreen({
   chat,
   onPickWord,
   onSendMessage,
+  onThumbsUp,
 }: GameScreenProps) {
   const remainingMs = useRemainingMs(game.endsAtMs, game.serverOffsetMs);
   const chatMutedRemainingMs = useRemainingMs(
@@ -107,7 +111,7 @@ export function GameScreen({
       <TopBar
         round={game.round}
         totalRounds={game.totalRounds}
-        remainingMs={remainingMs}
+        remainingMs={game.phase === "game_end" ? null : remainingMs}
         word={game.word}
         pattern={game.pattern}
       />
@@ -134,17 +138,39 @@ export function GameScreen({
             scores={game.scores}
           />
 
-          <CanvasSheet ariaLabel={`Drawing canvas. ${announcement}`}>
-            {game.phase === "choosing_word" ? (
-              <WordChoice
-                choices={game.choices}
-                drawerName={drawerName}
-                isDrawer={isDrawer}
-                remainingMs={remainingMs}
-                onPick={onPickWord}
-              />
-            ) : null}
-          </CanvasSheet>
+          {game.phase === "game_end" && game.ranking !== null ? (
+            <Podium ranking={game.ranking} remainingMs={remainingMs} />
+          ) : (
+            <CanvasSheet ariaLabel={`Drawing canvas. ${announcement}`}>
+              {game.phase === "choosing_word" ? (
+                <WordChoice
+                  choices={game.choices}
+                  drawerName={drawerName}
+                  isDrawer={isDrawer}
+                  remainingMs={remainingMs}
+                  onPick={onPickWord}
+                />
+              ) : null}
+              {game.phase === "turn_end" && game.turnResult !== null ? (
+                <TurnEndOverlay
+                  turnResult={game.turnResult}
+                  players={room.players}
+                  isDrawer={isDrawer}
+                  thumbsCount={game.thumbsCount}
+                  thumbsVoted={game.thumbsVoted}
+                  onThumbsUp={onThumbsUp}
+                />
+              ) : null}
+              {game.phase === "turn_end" && game.turnResult === null ? (
+                <p className="text-sm text-muted-foreground">
+                  Next turn coming up.
+                </p>
+              ) : null}
+              {game.phase === "game_end" ? (
+                <p className="text-sm text-muted-foreground">Game ended.</p>
+              ) : null}
+            </CanvasSheet>
+          )}
 
           {/* Reserved strip for drawing tools in unit 11. */}
           <div aria-hidden="true" className="h-12 shrink-0" />

@@ -79,16 +79,24 @@ class HintUpdatePayload:
 
 
 @dataclass(frozen=True, slots=True)
+class ThumbsUpdatePayload:
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
 class RankingEntry:
     sid: str
     nickname: str
     score: int
+    thumbs: int
     rank: int
 
 
 @dataclass(frozen=True, slots=True)
 class GameEndedPayload:
     ranking: tuple[RankingEntry, ...]
+    ends_at_ms: int
+    server_now_ms: int
 
 
 @dataclass(frozen=True, slots=True)
