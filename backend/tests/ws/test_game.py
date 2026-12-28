@@ -74,11 +74,27 @@ def test_two_clients_start_game_only_drawer_gets_choose_word_and_word(
                 "payload": {"total_rounds": 3},
             }
 
+            host_choosing = host.receive_json()
+            second_choosing = second.receive_json()
+            assert host_choosing["type"] == "room_state"
+            assert second_choosing["type"] == "room_state"
+            host_payload = host_choosing["payload"]
+            second_payload = second_choosing["payload"]
+            assert host_payload["phase"] == "choosing_word"
+            assert host_payload["round"] == 1
+            assert host_payload["total_rounds"] == 3
+            assert host_payload["drawer_sid"] == "sid-1"
+            assert host_payload["guessed_sids"] == []
+            assert second_payload["phase"] == "choosing_word"
+            assert second_payload["drawer_sid"] == "sid-1"
+            assert second_payload["choices"] is None
+            assert host_payload["ends_at_ms"] == second_payload["ends_at_ms"]
             choose = host.receive_json()
             assert choose["type"] == "choose_word"
             choices = choose["payload"]["choices"]
             assert isinstance(choices, list) and len(choices) == 3
             assert len(set(choices)) == 3
+            assert host_payload["choices"] == choices
             assert isinstance(choose["payload"]["ends_at_ms"], int)
             assert isinstance(choose["payload"]["server_now_ms"], int)
             assert _get_room(client, app).phase == "choosing_word"
@@ -121,6 +137,8 @@ def test_pick_word_errors_for_non_drawer_bad_index_and_wrong_phase(
             second.receive_json()
             host.receive_json()
             _send(host, "start_game", {})
+            host.receive_json()
+            second.receive_json()
             host.receive_json()
             second.receive_json()
             host.receive_json()
@@ -183,7 +201,14 @@ def test_correct_guess_updates_both_scores_ends_turn_and_hides_word(
                 "type": "game_started",
                 "payload": {"total_rounds": 3},
             }
-            guesser_traffic: list[dict[str, Any]] = [second.receive_json()]
+            assert second.receive_json() == {
+                "type": "game_started",
+                "payload": {"total_rounds": 3},
+            }
+            assert host.receive_json()["type"] == "room_state"
+            second_choosing = second.receive_json()
+            assert second_choosing["type"] == "room_state"
+            guesser_traffic: list[dict[str, Any]] = [second_choosing]
 
             choose = host.receive_json()
             assert choose["type"] == "choose_word"
@@ -279,6 +304,9 @@ def test_forged_guesses_are_rejected(app: FastAPI, client: TestClient) -> None:
                 _send(host, "start_game", {})
                 for socket in (host, second, third):
                     assert socket.receive_json()["type"] == "game_started"
+                    choosing = socket.receive_json()
+                    assert choosing["type"] == "room_state"
+                    assert choosing["payload"]["phase"] == "choosing_word"
                 choose = host.receive_json()
                 assert choose["type"] == "choose_word"
                 word = choose["payload"]["choices"][0]
@@ -355,6 +383,8 @@ def test_hint_updates_reach_guessers_only_and_late_joiner_gets_pattern(
             _send(host, "start_game", {})
             assert host.receive_json()["type"] == "game_started"
             assert second.receive_json()["type"] == "game_started"
+            assert host.receive_json()["type"] == "room_state"
+            assert second.receive_json()["type"] == "room_state"
             choose = host.receive_json()
             assert choose["type"] == "choose_word"
             index = choose["payload"]["choices"].index("pineapple")
@@ -449,6 +479,19 @@ def test_full_game_end_to_end_scores_game_end_lobby_and_settings_lock(
                 drawer = sockets[drawer_sid]
                 guesser = sockets[guesser_sid]
                 expected_round = turn // 2 + 1
+
+                for sid, socket in ((drawer_sid, drawer), (guesser_sid, guesser)):
+                    choosing = socket.receive_json()
+                    assert choosing["type"] == "room_state"
+                    choosing_payload = choosing["payload"]
+                    assert choosing_payload["phase"] == "choosing_word"
+                    assert choosing_payload["round"] == expected_round
+                    assert choosing_payload["total_rounds"] == 2
+                    assert choosing_payload["drawer_sid"] == drawer_sid
+                    if sid == drawer_sid:
+                        assert choosing_payload["choices"] is not None
+                    else:
+                        assert choosing_payload["choices"] is None
 
                 choose = drawer.receive_json()
                 assert choose["type"] == "choose_word"
@@ -582,6 +625,8 @@ def test_host_leaving_during_game_broadcasts_player_left_host_changed_and_game_e
             host.receive_json()
             second.receive_json()
             host.receive_json()
+            second.receive_json()
+            host.receive_json()
 
             host.close()
 
@@ -629,6 +674,8 @@ def test_kick_during_game_emits_game_ended_after_kick_ack(
             second.receive_json()
             host.receive_json()
             _send(host, "start_game", {})
+            host.receive_json()
+            second.receive_json()
             host.receive_json()
             second.receive_json()
             host.receive_json()

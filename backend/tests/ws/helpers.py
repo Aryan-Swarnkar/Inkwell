@@ -35,6 +35,8 @@ def assert_lobby_room_state(
         "drawer_sid": None,
         "pattern": None,
         "word": None,
+        "choices": None,
+        "guessed_sids": [],
         "scores": {player["sid"]: player["score"] for player in players},
         "ends_at_ms": None,
     }

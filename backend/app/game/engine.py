@@ -139,7 +139,10 @@ def _enter_choosing_word(
     room.phase = PHASE_CHOOSING_WORD
     deadline = now + timedelta(seconds=CHOOSING_WORD_SECONDS)
     game.phase_deadline = deadline
+    # Everyone needs the new drawer and deadline to show the choosing phase;
+    # only the drawer receives the choices in `choose_word`.
     return [
+        Event(scope=SCOPE_ALL, type="room_state", payload=None),
         Event(
             scope=SCOPE_DRAWER,
             type="choose_word",
@@ -148,7 +151,7 @@ def _enter_choosing_word(
                 ends_at_ms=to_ms(deadline),
                 server_now_ms=to_ms(now),
             ),
-        )
+        ),
     ]
 
 

@@ -144,6 +144,8 @@ export interface RoomStatePayload {
   drawer_sid: string | null;
   pattern: string | null;
   word: string | null;
+  choices: string[] | null;
+  guessed_sids: string[];
   scores: Record<string, number>;
   ends_at_ms: number | null;
   server_now_ms: number;
@@ -451,6 +453,13 @@ function parseStringArray(value: unknown): string[] | null {
   return [...value];
 }
 
+function parseNullableStringArray(value: unknown): string[] | null | undefined {
+  if (value === null) {
+    return null;
+  }
+  return parseStringArray(value) ?? undefined;
+}
+
 function parseNullableInteger(value: unknown): number | null | undefined {
   if (value === null) {
     return null;
@@ -481,6 +490,8 @@ function parseRoomStatePayload(
     drawer_sid,
     pattern,
     word,
+    choices,
+    guessed_sids,
     scores,
     ends_at_ms,
     server_now_ms,
@@ -493,6 +504,8 @@ function parseRoomStatePayload(
   const parsedDrawerSid = parseNullableString(drawer_sid);
   const parsedPattern = parseNullableString(pattern);
   const parsedWord = parseNullableString(word);
+  const parsedChoices = parseNullableStringArray(choices);
+  const parsedGuessedSids = parseStringArray(guessed_sids);
   const parsedEndsAt = parseNullableInteger(ends_at_ms);
   if (
     typeof code !== "string" ||
@@ -507,6 +520,8 @@ function parseRoomStatePayload(
     parsedDrawerSid === undefined ||
     parsedPattern === undefined ||
     parsedWord === undefined ||
+    parsedChoices === undefined ||
+    parsedGuessedSids === null ||
     parsedScores === null ||
     parsedEndsAt === undefined ||
     !isInteger(server_now_ms)
@@ -526,6 +541,8 @@ function parseRoomStatePayload(
     drawer_sid: parsedDrawerSid,
     pattern: parsedPattern,
     word: parsedWord,
+    choices: parsedChoices,
+    guessed_sids: parsedGuessedSids,
     scores: parsedScores,
     ends_at_ms: parsedEndsAt,
     server_now_ms,

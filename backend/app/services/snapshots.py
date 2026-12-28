@@ -4,6 +4,7 @@ from app.game.events import to_ms
 from app.game.hints import build_pattern
 from app.game.models import Player, Room
 from app.game.settings import RoomSettings
+from app.game.state import PHASE_CHOOSING_WORD, PHASE_LOBBY
 from app.schemas.ws import PlayerPayload, RoomSettingsPayload, RoomStatePayload
 
 
@@ -35,22 +36,38 @@ def build_room_state(room: Room, recipient_sid: str, now: datetime) -> RoomState
     game = room.game
     pattern: str | None = None
     word: str | None = None
-    if game is not None and game.word is not None:
-        if recipient_sid == game.drawer_sid:
-            word = game.word
-        else:
-            pattern = build_pattern(game.word, game.revealed_indices)
+    choices: list[str] | None = None
+    guessed_sids: list[str] = []
+    if game is not None:
+        if game.word is not None:
+            if recipient_sid == game.drawer_sid:
+                word = game.word
+            else:
+                pattern = build_pattern(game.word, game.revealed_indices)
+        if (
+            room.phase == PHASE_CHOOSING_WORD
+            and recipient_sid == game.drawer_sid
+            and game.choices
+        ):
+            choices = list(game.choices)
+        guessed_sids = [sid for sid in game.guessed if sid in room.players]
     ends_at_ms = (
         to_ms(game.phase_deadline)
         if game is not None and game.phase_deadline is not None
         else None
     )
+    settings = settings_payload(room.settings)
+    if room.phase != PHASE_LOBBY:
+        # Custom words can be the secret word; keep the list out of in-game
+        # snapshots. Settings are locked during a game, so the lobby snapshot
+        # already gave everyone the list.
+        settings = settings.model_copy(update={"custom_words": []})
     return RoomStatePayload(
         code=room.code,
         host_sid=room.host_sid,
         phase=room.phase,
         max_players=room.settings.max_players,
-        settings=settings_payload(room.settings),
+        settings=settings,
         players=[player_payload(player) for player in room.players.values()],
         you=recipient_sid,
         round=game.round if game is not None else None,
@@ -58,6 +75,8 @@ def build_room_state(room: Room, recipient_sid: str, now: datetime) -> RoomState
         drawer_sid=game.drawer_sid if game is not None else None,
         pattern=pattern,
         word=word,
+        choices=choices,
+        guessed_sids=guessed_sids,
         scores={sid: player.score for sid, player in room.players.items()},
         ends_at_ms=ends_at_ms,
         server_now_ms=to_ms(now),

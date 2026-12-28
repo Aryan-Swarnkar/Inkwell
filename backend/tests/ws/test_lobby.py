@@ -234,6 +234,13 @@ def test_start_game_validates_host_count_and_wrong_phase(
             _send(host, "start_game", {})
             assert host.receive_json()["type"] == "game_started"
             assert second.receive_json()["type"] == "game_started"
+            host_choosing = host.receive_json()
+            second_choosing = second.receive_json()
+            assert host_choosing["type"] == "room_state"
+            assert host_choosing["payload"]["phase"] == "choosing_word"
+            assert second_choosing["type"] == "room_state"
+            assert second_choosing["payload"]["phase"] == "choosing_word"
+            assert second_choosing["payload"]["choices"] is None
             assert host.receive_json()["type"] == "choose_word"
             assert _get_room(client, app).phase == "choosing_word"
 

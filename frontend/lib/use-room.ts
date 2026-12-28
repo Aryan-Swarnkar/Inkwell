@@ -4,11 +4,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type {
   ClientMessage,
-  RoomPhase,
   RoomStatePayload,
   SettingsPatch,
 } from "@/lib/messages";
 import { SETTINGS_ERROR_CODES } from "@/lib/settings";
+import { useGame, type GameState } from "@/lib/use-game";
 import { connect, type RoomSocket } from "@/lib/ws";
 
 export type RoomStatus = "connecting" | "open" | "closed";
@@ -16,11 +16,13 @@ export type RoomStatus = "connecting" | "open" | "closed";
 export interface RoomConnectionState {
   status: RoomStatus;
   room: RoomStatePayload | null;
+  game: GameState;
   closeCode: number | null;
   closeReason: string | null;
   updateSettings: (patch: SettingsPatch) => Promise<void>;
   kickPlayer: (sid: string) => Promise<void>;
   startGame: () => Promise<void>;
+  pickWord: (index: number) => boolean;
 }
 
 interface InternalState {
@@ -68,6 +70,7 @@ export function useRoom(code: string | null): RoomConnectionState {
   const [state, setState] = useState<InternalState>(INITIAL_STATE);
   const socketRef = useRef<RoomSocket | null>(null);
   const pendingActionsRef = useRef<PendingAction[]>([]);
+  const { game, dispatch: dispatchGame } = useGame();
 
   const rejectAllPending = useCallback(() => {
     const pending = pendingActionsRef.current.splice(0);
@@ -147,6 +150,14 @@ export function useRoom(code: string | null): RoomConnectionState {
     [sendAction]
   );
 
+  const pickWord = useCallback((index: number): boolean => {
+    const socket = socketRef.current;
+    if (socket === null) {
+      return false;
+    }
+    return socket.send({ type: "pick_word", payload: { index } });
+  }, []);
+
   useEffect(() => {
     if (code === null) {
       return;
@@ -204,6 +215,7 @@ export function useRoom(code: string | null): RoomConnectionState {
         status: current.status === "connecting" ? "open" : current.status,
         room: payload,
       }));
+      dispatchGame({ type: "room_state", payload, receivedAt: Date.now() });
     });
     const offPlayerJoined = socket.on("player_joined", (player) => {
       apply((current) => {
@@ -285,57 +297,44 @@ export function useRoom(code: string | null): RoomConnectionState {
         { ok: true }
       );
     });
-    const updatePhase = (phase: RoomPhase) => {
-      apply((current) => {
-        if (current.room === null || current.room.phase === phase) {
-          return current;
-        }
-        return {
-          ...current,
-          room: { ...current.room, phase },
-        };
-      });
-    };
-    const offGameStarted = socket.on("game_started", () => {
-      updatePhase("choosing_word");
+    const offGameStarted = socket.on("game_started", (payload) => {
+      dispatchGame({ type: "game_started", payload });
       settlePending(
         (action) => action.kind === "start",
         { ok: true }
       );
     });
-    const offChooseWord = socket.on("choose_word", () => {
-      updatePhase("choosing_word");
-    });
-    const offTurnStarted = socket.on("turn_started", () => {
-      updatePhase("drawing");
-    });
-    const offTurnEnded = socket.on("turn_ended", () => {
-      updatePhase("turn_end");
-    });
-    const offScoreUpdate = socket.on("score_update", ({ scores }) => {
-      apply((current) => {
-        if (current.room === null) {
-          return current;
-        }
-        return {
-          ...current,
-          room: { ...current.room, scores },
-        };
+    const offChooseWord = socket.on("choose_word", (payload) => {
+      dispatchGame({
+        type: "choose_word",
+        payload,
+        receivedAt: Date.now(),
       });
     });
-    const offHintUpdate = socket.on("hint_update", ({ pattern }) => {
-      apply((current) => {
-        if (current.room === null) {
-          return current;
-        }
-        return {
-          ...current,
-          room: { ...current.room, pattern },
-        };
+    const offTurnStarted = socket.on("turn_started", (payload) => {
+      dispatchGame({
+        type: "turn_started",
+        payload,
+        receivedAt: Date.now(),
       });
     });
-    const offGameEnded = socket.on("game_ended", () => {
-      updatePhase("game_end");
+    const offYourWord = socket.on("your_word", (payload) => {
+      dispatchGame({ type: "your_word", payload });
+    });
+    const offTurnEnded = socket.on("turn_ended", (payload) => {
+      dispatchGame({ type: "turn_ended", payload });
+    });
+    const offPlayerGuessed = socket.on("player_guessed", (payload) => {
+      dispatchGame({ type: "player_guessed", payload });
+    });
+    const offScoreUpdate = socket.on("score_update", (payload) => {
+      dispatchGame({ type: "score_update", payload });
+    });
+    const offHintUpdate = socket.on("hint_update", (payload) => {
+      dispatchGame({ type: "hint_update", payload });
+    });
+    const offGameEnded = socket.on("game_ended", (payload) => {
+      dispatchGame({ type: "game_ended", payload });
     });
 
     return () => {
@@ -352,7 +351,9 @@ export function useRoom(code: string | null): RoomConnectionState {
       offGameStarted();
       offChooseWord();
       offTurnStarted();
+      offYourWord();
       offTurnEnded();
+      offPlayerGuessed();
       offScoreUpdate();
       offHintUpdate();
       offGameEnded();
@@ -362,27 +363,31 @@ export function useRoom(code: string | null): RoomConnectionState {
       rejectAllPending();
       socket.close();
     };
-  }, [code, rejectAllPending]);
+  }, [code, rejectAllPending, dispatchGame]);
 
   if (code === null || state.code !== code) {
     return {
       status: "connecting",
       room: null,
+      game,
       closeCode: null,
       closeReason: null,
       updateSettings,
       kickPlayer,
       startGame,
+      pickWord,
     };
   }
 
   return {
     status: state.status,
     room: state.room,
+    game,
     closeCode: state.closeCode,
     closeReason: state.closeReason,
     updateSettings,
     kickPlayer,
     startGame,
+    pickWord,
   };
 }

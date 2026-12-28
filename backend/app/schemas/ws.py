@@ -161,6 +161,8 @@ class RoomStatePayload(BaseModel):
     drawer_sid: str | None = None
     pattern: str | None = None
     word: str | None = None
+    choices: list[str] | None = None
+    guessed_sids: list[str] = Field(default_factory=list)
     scores: dict[str, int] = Field(default_factory=dict)
     ends_at_ms: int | None = None
     server_now_ms: int

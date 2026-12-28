@@ -291,6 +291,6 @@ def test_engine_uses_custom_only_pool_from_settings() -> None:
         random.Random(1),
     )
 
-    choose = events[1].payload
+    choose = events[2].payload
     assert isinstance(choose, ChooseWordPayload)
     assert set(choose.choices) == {"apple", "banana", "cherry"}

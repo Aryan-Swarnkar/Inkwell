@@ -83,10 +83,12 @@ def test_start_game_builds_turn_order_and_enters_choosing_word() -> None:
 
     events = _start(room, rng)
 
-    assert _types(events) == ["game_started", "choose_word"]
-    started, choose = events
+    assert _types(events) == ["game_started", "room_state", "choose_word"]
+    started, chooser_state, choose = events
     assert started.scope == "all"
     assert _payload(started, GameStartedPayload).total_rounds == 2
+    assert chooser_state.scope == "all"
+    assert chooser_state.payload is None
     assert choose.scope == "drawer"
     choices = _payload(choose, ChooseWordPayload)
     assert len(choices.choices) == 3
@@ -107,7 +109,7 @@ def test_full_two_player_game_flow_round_count_and_back_to_lobby() -> None:
     chosen_words: list[str] = []
 
     events = _start(room, rng)
-    assert _types(events) == ["game_started", "choose_word"]
+    assert _types(events) == ["game_started", "room_state", "choose_word"]
 
     for turn in range(4):
         expected_round = 1 if turn < 2 else 2
@@ -150,7 +152,7 @@ def test_full_two_player_game_flow_round_count_and_back_to_lobby() -> None:
         now = now + timedelta(seconds=6)
         turn_end_events = engine.advance(room, now, rng)
         if turn < 3:
-            assert _types(turn_end_events) == ["choose_word"]
+            assert _types(turn_end_events) == ["room_state", "choose_word"]
         else:
             assert _types(turn_end_events) == ["game_ended"]
             ranking = _payload(turn_end_events[0], GameEndedPayload).ranking
@@ -193,7 +195,7 @@ def test_three_player_round_robin_order() -> None:
         now += timedelta(seconds=6)
         events = engine.advance(room, now, rng)
         if turn < 5:
-            assert _types(events) == ["choose_word"]
+            assert _types(events) == ["room_state", "choose_word"]
         else:
             assert _types(events) == ["game_ended"]
 
@@ -233,7 +235,7 @@ def test_mid_game_joiner_scores_zero_and_draws_from_next_round() -> None:
     now += timedelta(seconds=6)
     next_round = engine.advance(room, now, rng)
 
-    assert _types(next_round) == ["choose_word"]
+    assert _types(next_round) == ["room_state", "choose_word"]
     assert room.game.round == 2
     assert room.game.turn_order == ["p1", "p2", "p3"]
     assert room.game.drawer_sid == "p1"
@@ -260,7 +262,7 @@ def test_drawer_leaving_ends_turn_reveals_word_and_skips_turn() -> None:
     assert room.phase == "turn_end"
 
     next_events = engine.advance(room, now + timedelta(seconds=6), rng)
-    assert _types(next_events) == ["choose_word"]
+    assert _types(next_events) == ["room_state", "choose_word"]
     assert room.game.drawer_sid == "p2"
 
 

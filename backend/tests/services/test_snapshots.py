@@ -82,7 +82,7 @@ def test_serialized_guesser_traffic_before_turn_end_hides_word() -> None:
 
         guesser_messages: list[str] = []
         for event in events:
-            if event.scope == SCOPE_DRAWER:
+            if event.scope == SCOPE_DRAWER or event.type == "room_state":
                 continue
             serialized = _to_server_message(event).model_dump_json()
             guesser_messages.append(serialized)

@@ -1,0 +1,136 @@
+"use client";
+
+import { CanvasSheet } from "@/components/game/canvas-sheet";
+import { PlayerListPanel } from "@/components/game/player-list-panel";
+import { PlayerStrip } from "@/components/game/player-strip";
+import { TopBar } from "@/components/game/top-bar";
+import { WordChoice } from "@/components/game/word-choice";
+import type { RoomPhase, RoomStatePayload } from "@/lib/messages";
+import { useRemainingMs } from "@/lib/use-countdown";
+import type { GameState } from "@/lib/use-game";
+
+export interface GameScreenProps {
+  room: RoomStatePayload;
+  game: GameState;
+  onPickWord: (index: number) => void;
+}
+
+/**
+ * Snap the countdown to the step used for spoken announcements so the live
+ * region changes at phase changes and every 10 seconds, never every second.
+ */
+function announcementSeconds(
+  phase: RoomPhase,
+  remainingMs: number | null
+): number | null {
+  if (remainingMs === null) {
+    return null;
+  }
+  const step = phase === "choosing_word" ? 5 : 10;
+  const secondsLeft = Math.max(0, Math.ceil(remainingMs / 1000));
+  return Math.ceil(secondsLeft / step) * step;
+}
+
+function buildAnnouncement(
+  phase: RoomPhase,
+  drawerName: string,
+  word: string | null,
+  secondsLeft: number | null
+): string {
+  const timeCopy =
+    secondsLeft === null
+      ? ""
+      : secondsLeft === 0
+        ? ", time is up"
+        : `, ${secondsLeft} seconds left`;
+
+  switch (phase) {
+    case "choosing_word":
+      return `${drawerName} is choosing a word${timeCopy}`;
+    case "drawing":
+      return `${drawerName} is drawing${timeCopy}`;
+    case "turn_end":
+      return word !== null
+        ? `Turn ended. The word was ${word}.`
+        : "Turn ended.";
+    case "game_end":
+      return "Game ended.";
+    default:
+      return "";
+  }
+}
+
+export function GameScreen({ room, game, onPickWord }: GameScreenProps) {
+  const remainingMs = useRemainingMs(game.endsAtMs, game.serverOffsetMs);
+  const drawer =
+    room.players.find((player) => player.sid === game.drawerSid) ?? null;
+  const drawerName = drawer?.nickname ?? "Someone";
+  const isDrawer = game.drawerSid !== null && game.drawerSid === room.you;
+  const announcement = buildAnnouncement(
+    game.phase,
+    drawerName,
+    game.word,
+    announcementSeconds(game.phase, remainingMs)
+  );
+
+  return (
+    <main className="flex flex-1 flex-col">
+      <TopBar
+        round={game.round}
+        totalRounds={game.totalRounds}
+        remainingMs={remainingMs}
+        word={game.word}
+        pattern={game.pattern}
+      />
+
+      <p className="sr-only" aria-live="polite" aria-atomic="true">
+        {announcement}
+      </p>
+
+      <div className="mx-auto grid w-full max-w-[1440px] flex-1 grid-cols-1 content-start gap-4 px-4 py-4 sm:px-6 lg:grid-cols-[15rem_minmax(0,1fr)_20rem]">
+        <aside aria-label="Players and scores" className="hidden lg:block">
+          <PlayerListPanel
+            players={room.players}
+            drawerSid={game.drawerSid}
+            guessed={game.guessed}
+            scores={game.scores}
+          />
+        </aside>
+
+        <section className="flex min-w-0 flex-col gap-4">
+          <PlayerStrip
+            players={room.players}
+            drawerSid={game.drawerSid}
+            guessed={game.guessed}
+            scores={game.scores}
+          />
+
+          <CanvasSheet ariaLabel={`Drawing canvas. ${announcement}`}>
+            {game.phase === "choosing_word" ? (
+              <WordChoice
+                choices={game.choices}
+                drawerName={drawerName}
+                isDrawer={isDrawer}
+                remainingMs={remainingMs}
+                onPick={onPickWord}
+              />
+            ) : null}
+          </CanvasSheet>
+
+          {/* Reserved strip for drawing tools in unit 11. */}
+          <div aria-hidden="true" className="h-12 shrink-0" />
+        </section>
+
+        <aside
+          aria-label="Chat"
+          className="hidden min-h-64 flex-col rounded-lg bg-paper ring-1 ring-border lg:flex"
+        >
+          <div className="border-b border-border px-4 py-3">
+            <h2 className="text-sm font-medium text-foreground">Chat</h2>
+          </div>
+          <div className="flex-1" />
+        </aside>
+      </div>
+    </main>
+  );
+}
