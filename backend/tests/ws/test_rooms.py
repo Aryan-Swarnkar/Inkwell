@@ -10,6 +10,7 @@ from starlette.websockets import WebSocketDisconnect
 from app.core.config import Settings
 from app.core.session import SESSION_COOKIE_NAME, create_session_token
 from app.game.models import Room
+from app.game.settings import RoomSettings
 from app.main import create_app
 from app.ws.close_codes import WS_CLOSE_REPLACED, WS_CLOSE_ROOM_FULL
 from tests.conftest import TEST_SESSION_SECRET
@@ -45,7 +46,7 @@ def _insert_room(
             code=ROOM_CODE,
             host_sid=host_sid,
             created_at=datetime.now(UTC),
-            max_players=max_players,
+            settings=RoomSettings(max_players=max_players),
         ),
     )
 
@@ -79,6 +80,11 @@ def test_players_join_and_leave_live(app: FastAPI, client: TestClient) -> None:
                 "host_sid": "sid-1",
                 "phase": "lobby",
                 "max_players": 8,
+                "settings": {
+                    "max_players": 8,
+                    "rounds": 3,
+                    "draw_time": 80,
+                },
                 "players": [_player("sid-1", "Pencil Pete")],
                 "you": "sid-1",
             },
@@ -93,6 +99,11 @@ def test_players_join_and_leave_live(app: FastAPI, client: TestClient) -> None:
                     "host_sid": "sid-1",
                     "phase": "lobby",
                     "max_players": 8,
+                    "settings": {
+                        "max_players": 8,
+                        "rounds": 3,
+                        "draw_time": 80,
+                    },
                     "players": [
                         _player("sid-1", "Pencil Pete"),
                         _player("sid-2", "Inkwell Ivy"),

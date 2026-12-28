@@ -1,9 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { RoomStatePayload } from "@/lib/messages";
-import { connect } from "@/lib/ws";
+import type {
+  ClientMessage,
+  RoomStatePayload,
+  SettingsPatch,
+} from "@/lib/messages";
+import { SETTINGS_ERROR_CODES } from "@/lib/settings";
+import { connect, type RoomSocket } from "@/lib/ws";
 
 export type RoomStatus = "connecting" | "open" | "closed";
 
@@ -12,6 +17,9 @@ export interface RoomConnectionState {
   room: RoomStatePayload | null;
   closeCode: number | null;
   closeReason: string | null;
+  updateSettings: (patch: SettingsPatch) => Promise<void>;
+  kickPlayer: (sid: string) => Promise<void>;
+  startGame: () => Promise<void>;
 }
 
 interface InternalState {
@@ -22,6 +30,15 @@ interface InternalState {
   closeReason: string | null;
 }
 
+interface PendingAction {
+  kind: "settings" | "kick" | "start";
+  sid?: string;
+  errorCodes: ReadonlySet<string>;
+  closedMessage: string;
+  resolve: () => void;
+  reject: (error: Error) => void;
+}
+
 const INITIAL_STATE: InternalState = {
   code: null,
   status: "connecting",
@@ -30,8 +47,105 @@ const INITIAL_STATE: InternalState = {
   closeReason: null,
 };
 
+const KICK_ERROR_CODES = new Set([
+  "not_host",
+  "invalid_target",
+  "player_not_found",
+  "internal_error",
+]);
+
+const START_ERROR_CODES = new Set([
+  "not_host",
+  "not_enough_players",
+  "wrong_phase",
+  "game_not_available",
+  "internal_error",
+]);
+
+const UNREACHABLE_MESSAGE = "Could not reach the room. Try again.";
+
 export function useRoom(code: string | null): RoomConnectionState {
   const [state, setState] = useState<InternalState>(INITIAL_STATE);
+  const socketRef = useRef<RoomSocket | null>(null);
+  const pendingActionsRef = useRef<PendingAction[]>([]);
+
+  const rejectAllPending = useCallback(() => {
+    const pending = pendingActionsRef.current.splice(0);
+    for (const request of pending) {
+      request.reject(new Error(request.closedMessage));
+    }
+  }, []);
+
+  const sendAction = useCallback(
+    (
+      message: ClientMessage,
+      action: Pick<PendingAction, "kind" | "errorCodes" | "closedMessage"> & {
+        sid?: string;
+      }
+    ): Promise<void> =>
+      new Promise<void>((resolve, reject) => {
+        const socket = socketRef.current;
+        if (socket === null) {
+          reject(new Error(UNREACHABLE_MESSAGE));
+          return;
+        }
+        const pending: PendingAction = {
+          ...action,
+          resolve,
+          reject,
+        };
+        pendingActionsRef.current.push(pending);
+        if (!socket.send(message)) {
+          const index = pendingActionsRef.current.indexOf(pending);
+          if (index !== -1) {
+            pendingActionsRef.current.splice(index, 1);
+          }
+          reject(new Error(UNREACHABLE_MESSAGE));
+        }
+      }),
+    []
+  );
+
+  const updateSettings = useCallback(
+    (patch: SettingsPatch): Promise<void> =>
+      sendAction(
+        { type: "update_settings", payload: patch },
+        {
+          kind: "settings",
+          errorCodes: SETTINGS_ERROR_CODES,
+          closedMessage: "The connection closed before settings were saved.",
+        }
+      ),
+    [sendAction]
+  );
+
+  const kickPlayer = useCallback(
+    (sid: string): Promise<void> =>
+      sendAction(
+        { type: "kick_player", payload: { sid } },
+        {
+          kind: "kick",
+          sid,
+          errorCodes: KICK_ERROR_CODES,
+          closedMessage:
+            "The connection closed before the player could be removed.",
+        }
+      ),
+    [sendAction]
+  );
+
+  const startGame = useCallback(
+    (): Promise<void> =>
+      sendAction(
+        { type: "start_game", payload: {} },
+        {
+          kind: "start",
+          errorCodes: START_ERROR_CODES,
+          closedMessage: "The connection closed before the game could start.",
+        }
+      ),
+    [sendAction]
+  );
 
   useEffect(() => {
     if (code === null) {
@@ -40,11 +154,28 @@ export function useRoom(code: string | null): RoomConnectionState {
 
     let active = true;
     const socket = connect(code);
+    socketRef.current = socket;
     const apply = (updater: (current: InternalState) => InternalState) => {
       if (!active) {
         return;
       }
       setState(updater);
+    };
+
+    const settlePending = (
+      predicate: (action: PendingAction) => boolean,
+      outcome: { ok: true } | { ok: false; error: Error }
+    ) => {
+      const index = pendingActionsRef.current.findIndex(predicate);
+      if (index === -1) {
+        return;
+      }
+      const [action] = pendingActionsRef.current.splice(index, 1);
+      if (outcome.ok) {
+        action.resolve();
+      } else {
+        action.reject(outcome.error);
+      }
     };
 
     const offOpen = socket.onOpen(() => {
@@ -58,6 +189,13 @@ export function useRoom(code: string | null): RoomConnectionState {
         closeCode: event.code,
         closeReason: event.reason,
       }));
+      rejectAllPending();
+    });
+    const offError = socket.on("error", (payload) => {
+      settlePending(
+        (action) => action.errorCodes.has(payload.code),
+        { ok: false, error: new Error(payload.message) }
+      );
     });
     const offRoomState = socket.on("room_state", (payload) => {
       apply((current) => ({
@@ -103,6 +241,10 @@ export function useRoom(code: string | null): RoomConnectionState {
           },
         };
       });
+      settlePending(
+        (action) => action.kind === "kick" && action.sid === sid,
+        { ok: true }
+      );
     });
     const offHostChanged = socket.on("host_changed", ({ host_sid }) => {
       apply((current) => {
@@ -115,18 +257,43 @@ export function useRoom(code: string | null): RoomConnectionState {
         };
       });
     });
+    const offSettingsUpdated = socket.on("settings_updated", (settings) => {
+      apply((current) => {
+        if (current.room === null) {
+          return current;
+        }
+        return {
+          ...current,
+          room: {
+            ...current.room,
+            max_players: settings.max_players,
+            settings,
+          },
+        };
+      });
+      settlePending(
+        (action) => action.kind === "settings",
+        { ok: true }
+      );
+    });
 
     return () => {
       active = false;
       offOpen();
       offClose();
+      offError();
       offRoomState();
       offPlayerJoined();
       offPlayerLeft();
       offHostChanged();
+      offSettingsUpdated();
+      if (socketRef.current === socket) {
+        socketRef.current = null;
+      }
+      rejectAllPending();
       socket.close();
     };
-  }, [code]);
+  }, [code, rejectAllPending]);
 
   if (code === null || state.code !== code) {
     return {
@@ -134,6 +301,9 @@ export function useRoom(code: string | null): RoomConnectionState {
       room: null,
       closeCode: null,
       closeReason: null,
+      updateSettings,
+      kickPlayer,
+      startGame,
     };
   }
 
@@ -142,5 +312,8 @@ export function useRoom(code: string | null): RoomConnectionState {
     room: state.room,
     closeCode: state.closeCode,
     closeReason: state.closeReason,
+    updateSettings,
+    kickPlayer,
+    startGame,
   };
 }

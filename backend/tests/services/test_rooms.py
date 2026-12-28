@@ -6,7 +6,18 @@ import pytest
 from app.core.auth import Identity
 from app.core.config import Settings
 from app.core.errors import RoomFullError
+from app.game.lobby import (
+    GameNotAvailableError,
+    KickedFromRoomError,
+    LobbyNotHostError,
+    NotEnoughPlayersError,
+)
 from app.game.models import Player, Room
+from app.game.settings import (
+    NotHostError,
+    RoomSettings,
+    SettingsLockedError,
+)
 from app.services.rooms import JoinOutcome, RoomsService
 from app.store.memory import InMemoryRoomStore
 
@@ -32,7 +43,7 @@ async def test_concurrent_joins_never_exceed_max_players(
             code=CODE,
             host_sid="sid-0",
             created_at=datetime.now(UTC),
-            max_players=2,
+            settings=RoomSettings(max_players=2),
         )
     )
     service = RoomsService(store, settings)
@@ -135,4 +146,104 @@ async def test_first_join_after_host_left_empty_room_becomes_host(
     assert left is not None
     assert left.new_host_sid is None
     assert joined_again.room_state.host_sid == "new"
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_update_settings_validates_host_lobby_and_merges_patch(
+    settings: Settings,
+) -> None:
+    store = InMemoryRoomStore()
+    base = datetime.now(UTC)
+    room = Room(
+        code=CODE,
+        host_sid="host",
+        created_at=base,
+        players={
+            "host": Player(sid="host", nickname="Host", joined_at=base),
+            "second": Player(
+                sid="second",
+                nickname="Second",
+                joined_at=base + timedelta(seconds=1),
+            ),
+        },
+    )
+    await store.create(room)
+    service = RoomsService(store, settings)
+
+    updated = await service.update_settings("abc234", "host", {"rounds": 5})
+
+    assert updated == RoomSettings(max_players=8, rounds=5, draw_time=80)
+    assert room.settings == updated
+
+    with pytest.raises(NotHostError):
+        await service.update_settings(CODE, "second", {"rounds": 6})
+    assert room.settings.rounds == 5
+
+    room.phase = "drawing"
+    with pytest.raises(SettingsLockedError):
+        await service.update_settings(CODE, "host", {"rounds": 6})
+    assert room.settings.rounds == 5
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_kick_player_service_and_kicked_rejoin_refused(
+    settings: Settings,
+) -> None:
+    store = InMemoryRoomStore()
+    base = datetime.now(UTC)
+    room = Room(
+        code=CODE,
+        host_sid="host",
+        created_at=base,
+        players={
+            "host": Player(sid="host", nickname="Host", joined_at=base),
+            "guest": Player(
+                sid="guest",
+                nickname="Guest",
+                joined_at=base + timedelta(seconds=1),
+            ),
+        },
+    )
+    await store.create(room)
+    service = RoomsService(store, settings)
+
+    await service.kick_player(CODE.lower(), "host", "guest")
+
+    assert list(room.players) == ["host"]
+    assert room.kicked_sids == {"guest"}
+    with pytest.raises(KickedFromRoomError):
+        await service.join_room(CODE, _identity("guest", "Guest"))
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_start_game_service_validates_host_count_then_refuses(
+    settings: Settings,
+) -> None:
+    store = InMemoryRoomStore()
+    base = datetime.now(UTC)
+    room = Room(
+        code=CODE,
+        host_sid="host",
+        created_at=base,
+        players={"host": Player(sid="host", nickname="Host", joined_at=base)},
+    )
+    await store.create(room)
+    service = RoomsService(store, settings)
+
+    with pytest.raises(NotEnoughPlayersError):
+        await service.start_game(CODE, "host")
+
+    room.players["guest"] = Player(
+        sid="guest",
+        nickname="Guest",
+        joined_at=base + timedelta(seconds=1),
+    )
+    with pytest.raises(LobbyNotHostError):
+        await service.start_game(CODE, "guest")
+    with pytest.raises(GameNotAvailableError):
+        await service.start_game(CODE, "host")
+    assert room.phase == "lobby"
     await store.close()

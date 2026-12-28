@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from app.game.models import Room
 from app.game.rooms import ROOM_CODE_ALPHABET, ROOM_CODE_LENGTH
+from app.game.settings import RoomSettings
 
 
 def _authenticate(client: TestClient) -> None:
@@ -34,7 +35,7 @@ def test_create_room_returns_six_char_code_from_alphabet(
     room = client.portal.call(app.state.room_store.get, code)
     assert room is not None
     assert room.code == code
-    assert room.max_players == 8
+    assert room.settings.max_players == 8
     assert room.phase == "lobby"
     assert room.is_public is False
     assert room.players == {}
@@ -56,6 +57,22 @@ def test_get_room_info_resolves_lowercase_code(
             "maxPlayers": 8,
         }
     }
+
+
+def test_get_room_info_returns_live_max_players(
+    app: FastAPI, client: TestClient
+) -> None:
+    _authenticate(client)
+    code = client.post("/api/rooms").json()["data"]["code"]
+    assert client.portal is not None
+    room = client.portal.call(app.state.room_store.get, code)
+    assert room is not None
+    room.settings = RoomSettings(max_players=4)
+
+    response = client.get(f"/api/rooms/{code}")
+
+    assert response.status_code == 200
+    assert response.json()["data"]["maxPlayers"] == 4
 
 
 def test_get_unknown_room_returns_404(client: TestClient) -> None:

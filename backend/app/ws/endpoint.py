@@ -10,6 +10,7 @@ from starlette.websockets import WebSocketDisconnect, WebSocketDisconnected
 from app.core.auth import identity_from_cookies
 from app.core.config import Settings
 from app.core.errors import RoomFullError, RoomNotFoundError
+from app.game.lobby import KickedFromRoomError
 from app.game.rooms import normalize_code
 from app.schemas.ws import (
     EmptyPayload,
@@ -33,6 +34,7 @@ from app.store.base import RoomStore
 from app.ws import handlers as _ws_handlers  # noqa: F401
 from app.ws.close_codes import (
     WS_CLOSE_IDLE_TIMEOUT,
+    WS_CLOSE_KICKED,
     WS_CLOSE_MESSAGE_TOO_BIG,
     WS_CLOSE_POLICY_VIOLATION,
     WS_CLOSE_ROOM_FULL,
@@ -120,6 +122,9 @@ async def room_socket(websocket: WebSocket, code: str) -> None:
         except RoomFullError:
             await _safe_close(websocket, WS_CLOSE_ROOM_FULL)
             return
+        except KickedFromRoomError:
+            await _safe_close(websocket, WS_CLOSE_KICKED)
+            return
         joined = True
 
         # Register before sending so a replacement socket closes the old one
@@ -131,6 +136,7 @@ async def room_socket(websocket: WebSocket, code: str) -> None:
             store=store,
             manager=manager,
             websocket=websocket,
+            rooms_service=rooms_service,
         )
         if not await _send_message(
             websocket, RoomStateMessage(payload=join_outcome.room_state)

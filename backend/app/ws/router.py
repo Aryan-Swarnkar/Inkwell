@@ -14,6 +14,7 @@ from app.schemas.ws import (
     ServerMessage,
     encode_server_message,
 )
+from app.services.rooms import RoomsService
 from app.store.base import RoomStore
 from app.ws.manager import ConnectionManager
 
@@ -32,6 +33,7 @@ class HandlerContext:
     store: RoomStore
     manager: ConnectionManager
     websocket: WebSocket
+    rooms_service: RoomsService
 
     async def reply(self, message: ServerMessage) -> None:
         await self.websocket.send_text(encode_server_message(message))

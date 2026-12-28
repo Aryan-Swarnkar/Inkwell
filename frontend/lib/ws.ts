@@ -37,6 +37,7 @@ function createHandlerMap(): HandlerMap {
     player_joined: new Set(),
     player_left: new Set(),
     host_changed: new Set(),
+    settings_updated: new Set(),
   };
 }
 
@@ -140,6 +141,13 @@ export function connect(code: string): RoomSocket {
       case "host_changed": {
         const payload = message.payload;
         for (const handler of [...handlers.host_changed]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "settings_updated": {
+        const payload = message.payload;
+        for (const handler of [...handlers.settings_updated]) {
           handler(payload);
         }
         break;
