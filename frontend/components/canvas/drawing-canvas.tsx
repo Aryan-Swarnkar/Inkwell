@@ -9,13 +9,15 @@ import {
   MIN_POINT_DISTANCE,
 } from "@/lib/canvas/constants";
 import { floodFill } from "@/lib/canvas/flood-fill";
-import type { Operation, Point } from "@/lib/canvas/operations";
+import type { Operation, Point, ShapeKind } from "@/lib/canvas/operations";
 import {
   readCanvasPalette,
   resolveInk,
   type CanvasPalette,
 } from "@/lib/canvas/palette";
+import { normalizePressure } from "@/lib/canvas/pressure";
 import { renderAll, renderOperation } from "@/lib/canvas/render";
+import { normalizeShapeGeometry } from "@/lib/canvas/shapes";
 import type { Tool } from "@/lib/canvas/use-tool-state";
 import { cn } from "@/lib/utils";
 
@@ -35,6 +37,22 @@ interface ActiveFreehand {
   ink: number;
   size: number;
   points: Point[];
+}
+
+interface ActiveShape {
+  pointerId: number;
+  kind: "shape";
+  shape: ShapeKind;
+  ink: number;
+  size: number;
+  start: Point;
+  current: Point;
+}
+
+type ActiveDrawing = ActiveFreehand | ActiveShape;
+
+function isShapeTool(tool: Tool): tool is ShapeKind {
+  return tool === "line" || tool === "rect" || tool === "ellipse";
 }
 
 function roundOneDecimal(value: number): number {
@@ -62,6 +80,18 @@ function clientPoint(
   };
 }
 
+function pointerPoint(
+  canvas: HTMLCanvasElement,
+  clientX: number,
+  clientY: number,
+  pointerType: string,
+  pressure: number
+): Point {
+  const point = clientPoint(canvas, clientX, clientY);
+  const p = normalizePressure(pointerType, pressure);
+  return p === undefined ? point : { ...point, p };
+}
+
 function pointDistance(a: Point, b: Point): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
@@ -86,7 +116,7 @@ export function DrawingCanvas({
 }: DrawingCanvasProps) {
   const baseCanvasRef = useRef<HTMLCanvasElement>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
-  const activeRef = useRef<ActiveFreehand | null>(null);
+  const activeRef = useRef<ActiveDrawing | null>(null);
   const paletteRef = useRef<CanvasPalette | null>(null);
 
   const getPalette = useCallback((): CanvasPalette => {
@@ -135,6 +165,30 @@ export function DrawingCanvas({
     }
     const palette = getPalette();
     ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+    if (active.kind === "shape") {
+      const geometry = normalizeShapeGeometry(
+        active.shape,
+        active.start,
+        active.current
+      );
+      if (geometry === null) {
+        return;
+      }
+      renderOperation(
+        ctx,
+        {
+          kind: "shape",
+          shape: active.shape,
+          ink: active.ink,
+          size: active.size,
+          ...geometry,
+        },
+        palette
+      );
+      return;
+    }
+
     if (active.kind === "erase") {
       renderOperation(
         ctx,
@@ -201,16 +255,41 @@ export function DrawingCanvas({
       return;
     }
 
+    if (isShapeTool(tool)) {
+      event.preventDefault();
+      activeRef.current = {
+        pointerId: event.pointerId,
+        kind: "shape",
+        shape: tool,
+        ink,
+        size,
+        start: point,
+        current: point,
+      };
+      canvas.setPointerCapture(event.pointerId);
+      drawPreview();
+      return;
+    }
+
     if (tool !== "brush" && tool !== "eraser") {
       return;
     }
     event.preventDefault();
+    const native = event.nativeEvent;
     activeRef.current = {
       pointerId: event.pointerId,
       kind: tool === "eraser" ? "erase" : "stroke",
       ink,
       size,
-      points: [point],
+      points: [
+        pointerPoint(
+          canvas,
+          event.clientX,
+          event.clientY,
+          native.pointerType,
+          native.pressure
+        ),
+      ],
     };
     canvas.setPointerCapture(event.pointerId);
     drawPreview();
@@ -223,9 +302,22 @@ export function DrawingCanvas({
       readOnly ||
       active === null ||
       canvas === null ||
-      event.pointerId !== active.pointerId ||
-      active.points.length >= MAX_POINTS_PER_STROKE
+      event.pointerId !== active.pointerId
     ) {
+      return;
+    }
+
+    if (active.kind === "shape") {
+      event.preventDefault();
+      const next = clientPoint(canvas, event.clientX, event.clientY);
+      if (next.x !== active.current.x || next.y !== active.current.y) {
+        active.current = next;
+        drawPreview();
+      }
+      return;
+    }
+
+    if (active.points.length >= MAX_POINTS_PER_STROKE) {
       return;
     }
     event.preventDefault();
@@ -244,8 +336,15 @@ export function DrawingCanvas({
       if (active.points.length >= MAX_POINTS_PER_STROKE) {
         break;
       }
-      const point = clientPoint(canvas, sample.clientX, sample.clientY);
-      if (appendPointIfFar(active.points, point)) {
+      const samplePointerType = sample.pointerType || native.pointerType;
+      const samplePoint = pointerPoint(
+        canvas,
+        sample.clientX,
+        sample.clientY,
+        samplePointerType,
+        sample.pressure
+      );
+      if (appendPointIfFar(active.points, samplePoint)) {
         changed = true;
       }
     }
@@ -267,8 +366,46 @@ export function DrawingCanvas({
     }
     event.preventDefault();
 
+    if (active.kind === "shape") {
+      const end = clientPoint(canvas, event.clientX, event.clientY);
+      activeRef.current = null;
+      if (canvas.hasPointerCapture(event.pointerId)) {
+        canvas.releasePointerCapture(event.pointerId);
+      }
+      const geometry = normalizeShapeGeometry(
+        active.shape,
+        active.start,
+        end
+      );
+      if (geometry === null) {
+        clearOverlay();
+        return;
+      }
+      const accepted = onCommit({
+        kind: "shape",
+        shape: active.shape,
+        ink: active.ink,
+        size: active.size,
+        x1: geometry.x1,
+        y1: geometry.y1,
+        x2: geometry.x2,
+        y2: geometry.y2,
+      });
+      if (!accepted) {
+        clearOverlay();
+      }
+      return;
+    }
+
     if (active.points.length < MAX_POINTS_PER_STROKE) {
-      const finalPoint = clientPoint(canvas, event.clientX, event.clientY);
+      const native = event.nativeEvent;
+      const finalPoint = pointerPoint(
+        canvas,
+        event.clientX,
+        event.clientY,
+        native.pointerType,
+        native.pressure
+      );
       appendPointIfFar(active.points, finalPoint);
     }
 

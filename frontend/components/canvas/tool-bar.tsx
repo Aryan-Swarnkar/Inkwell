@@ -1,6 +1,16 @@
 "use client";
 
-import { Brush, Eraser, PaintBucket, Trash2, Undo2 } from "lucide-react";
+import {
+  Brush,
+  Circle,
+  Eraser,
+  Minus,
+  PaintBucket,
+  Square,
+  Trash2,
+  Undo2,
+  type LucideIcon,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import type { Tool } from "@/lib/canvas/use-tool-state";
@@ -21,8 +31,24 @@ export interface ToolBarProps {
   onClear: () => void;
 }
 
+interface ToolButtonConfig {
+  tool: Tool;
+  label: string;
+  shortcut: string;
+  icon: LucideIcon;
+}
+
+const TOOL_BUTTONS: ToolButtonConfig[] = [
+  { tool: "brush", label: "Brush", shortcut: "B", icon: Brush },
+  { tool: "eraser", label: "Eraser", shortcut: "E", icon: Eraser },
+  { tool: "fill", label: "Fill", shortcut: "F", icon: PaintBucket },
+  { tool: "line", label: "Line", shortcut: "L", icon: Minus },
+  { tool: "rect", label: "Rectangle", shortcut: "R", icon: Square },
+  { tool: "ellipse", label: "Ellipse", shortcut: "O", icon: Circle },
+];
+
 const ACTIVE_TOOL_CLASS =
-  "border-accent-primary bg-accent-primary text-accent-contrast hover:bg-accent-hover hover:text-accent-contrast";
+  "border-foreground bg-foreground text-paper hover:bg-foreground hover:text-paper";
 
 export function ToolBar({
   tool,
@@ -42,51 +68,28 @@ export function ToolBar({
         aria-label="Drawing tools"
         className="flex flex-wrap items-center justify-center gap-1"
       >
-        <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          aria-label="Brush"
-          title="Brush"
-          aria-pressed={tool === "brush"}
-          onClick={() => onToolChange("brush")}
-          className={cn(
-            "size-10 rounded-md bg-paper px-0",
-            tool === "brush" && ACTIVE_TOOL_CLASS
-          )}
-        >
-          <Brush aria-hidden="true" className="size-5" />
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          aria-label="Eraser"
-          title="Eraser"
-          aria-pressed={tool === "eraser"}
-          onClick={() => onToolChange("eraser")}
-          className={cn(
-            "size-10 rounded-md bg-paper px-0",
-            tool === "eraser" && ACTIVE_TOOL_CLASS
-          )}
-        >
-          <Eraser aria-hidden="true" className="size-5" />
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          aria-label="Fill"
-          title="Fill"
-          aria-pressed={tool === "fill"}
-          onClick={() => onToolChange("fill")}
-          className={cn(
-            "size-10 rounded-md bg-paper px-0",
-            tool === "fill" && ACTIVE_TOOL_CLASS
-          )}
-        >
-          <PaintBucket aria-hidden="true" className="size-5" />
-        </Button>
+        {TOOL_BUTTONS.map(({ tool: option, label, shortcut, icon: Icon }) => {
+          const selected = tool === option;
+          return (
+            <Button
+              key={option}
+              type="button"
+              variant="outline"
+              size="icon"
+              aria-label={label}
+              title={`${label} (${shortcut})`}
+              aria-keyshortcuts={shortcut}
+              aria-pressed={selected}
+              onClick={() => onToolChange(option)}
+              className={cn(
+                "size-10 rounded-md bg-paper px-0",
+                selected && ACTIVE_TOOL_CLASS
+              )}
+            >
+              <Icon aria-hidden="true" className="size-5" />
+            </Button>
+          );
+        })}
       </div>
 
       <div
@@ -99,7 +102,8 @@ export function ToolBar({
           variant="outline"
           size="icon"
           aria-label="Undo"
-          title="Undo"
+          title="Undo (Ctrl/Cmd+Z)"
+          aria-keyshortcuts="Control+Z Meta+Z"
           disabled={!canUndo}
           onClick={onUndo}
           className="size-10 rounded-md bg-paper px-0"

@@ -25,7 +25,7 @@ export function SizePicker({ size, onChange }: SizePickerProps) {
             key={option}
             type="button"
             aria-label={`Brush size ${option}`}
-            title={`Size ${option}`}
+            title={`Size ${option} (adjust with [ and ])`}
             aria-pressed={selected}
             onClick={() => onChange(option)}
             className="inline-flex size-10 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-paper"

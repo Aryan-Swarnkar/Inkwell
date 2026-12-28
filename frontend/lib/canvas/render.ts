@@ -7,6 +7,7 @@ import {
   type CanvasPalette,
   type Rgba,
 } from "./palette";
+import { pressureScale } from "./pressure";
 
 function drawStroke(
   ctx: CanvasRenderingContext2D,
@@ -19,23 +20,33 @@ function drawStroke(
   }
   ctx.strokeStyle = rgbaToCss(color);
   ctx.fillStyle = rgbaToCss(color);
-  ctx.lineWidth = size;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
 
   if (points.length === 1) {
     ctx.beginPath();
-    ctx.arc(points[0].x, points[0].y, size / 2, 0, Math.PI * 2);
+    ctx.arc(
+      points[0].x,
+      points[0].y,
+      (size * pressureScale(points[0].p)) / 2,
+      0,
+      Math.PI * 2
+    );
     ctx.fill();
     return;
   }
 
-  ctx.beginPath();
-  ctx.moveTo(points[0].x, points[0].y);
   for (let index = 1; index < points.length; index += 1) {
-    ctx.lineTo(points[index].x, points[index].y);
+    const previous = points[index - 1];
+    const current = points[index];
+    const scale =
+      (pressureScale(previous.p) + pressureScale(current.p)) / 2;
+    ctx.lineWidth = size * scale;
+    ctx.beginPath();
+    ctx.moveTo(previous.x, previous.y);
+    ctx.lineTo(current.x, current.y);
+    ctx.stroke();
   }
-  ctx.stroke();
 }
 
 function drawShape(
