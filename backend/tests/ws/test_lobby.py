@@ -10,6 +10,7 @@ from app.core.session import SESSION_COOKIE_NAME, create_session_token
 from app.game.models import Room
 from app.ws.close_codes import WS_CLOSE_KICKED
 from tests.conftest import TEST_SESSION_SECRET
+from tests.ws.helpers import receive_join_snapshot
 
 ROOM_CODE = "ABC234"
 TEST_ORIGIN = "http://localhost:3000"
@@ -59,16 +60,16 @@ def test_host_kick_closes_target_4004_broadcasts_and_blocks_rejoin(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        assert host.receive_json()["type"] == "room_state"
+        receive_join_snapshot(host)
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
         ) as second:
-            assert second.receive_json()["type"] == "room_state"
+            receive_join_snapshot(second)
             assert host.receive_json()["payload"]["sid"] == "sid-2"
             with client.websocket_connect(
                 f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-3", "Third")
             ) as third:
-                assert third.receive_json()["type"] == "room_state"
+                receive_join_snapshot(third)
                 assert host.receive_json()["payload"]["sid"] == "sid-3"
                 assert second.receive_json()["payload"]["sid"] == "sid-3"
 
@@ -120,11 +121,11 @@ def test_kick_after_natural_leave_returns_player_not_found_only_to_sender(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        assert host.receive_json()["type"] == "room_state"
+        receive_join_snapshot(host)
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
         ) as second:
-            assert second.receive_json()["type"] == "room_state"
+            receive_join_snapshot(second)
             assert host.receive_json()["payload"]["sid"] == "sid-2"
 
         # Natural departure updates the roster before the host's kick arrives.
@@ -154,11 +155,11 @@ def test_non_host_kick_returns_not_host_only_to_sender(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        host.receive_json()
+        receive_join_snapshot(host)
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
         ) as second:
-            second.receive_json()
+            receive_join_snapshot(second)
             host.receive_json()
 
             _send(second, "kick_player", {"sid": "sid-1"})
@@ -180,11 +181,11 @@ def test_kick_self_and_unknown_target_errors(app: FastAPI, client: TestClient) -
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        host.receive_json()
+        receive_join_snapshot(host)
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
         ) as second:
-            second.receive_json()
+            receive_join_snapshot(second)
             host.receive_json()
 
             _send(host, "kick_player", {"sid": "sid-1"})
@@ -213,7 +214,7 @@ def test_start_game_validates_host_count_and_wrong_phase(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        host.receive_json()
+        receive_join_snapshot(host)
 
         _send(host, "start_game", {})
         error = host.receive_json()
@@ -223,7 +224,7 @@ def test_start_game_validates_host_count_and_wrong_phase(
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
         ) as second:
-            second.receive_json()
+            receive_join_snapshot(second)
             host.receive_json()
 
             _send(second, "start_game", {})
@@ -258,7 +259,7 @@ def test_invalid_kick_and_start_payloads_return_invalid_message(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        host.receive_json()
+        receive_join_snapshot(host)
 
         _send(host, "kick_player", {})
         missing_sid = host.receive_json()

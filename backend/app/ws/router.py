@@ -7,13 +7,12 @@ from fastapi import WebSocket
 from pydantic import BaseModel
 
 from app.core.auth import Identity
-from app.core.rate_limit import ChatLimiter
+from app.core.rate_limit import ChatLimiter, TokenBucket
 from app.schemas.ws import (
     ClientMessage,
     ErrorMessage,
     ErrorPayload,
     ServerMessage,
-    encode_server_message,
 )
 from app.services.rooms import RoomsService
 from app.store.base import RoomStore
@@ -40,10 +39,13 @@ class HandlerContext:
     rooms_service: RoomsService
     game_service: "GameService"
     chat_limiter: ChatLimiter
+    stroke_points_limiter: TokenBucket
+    drawing_limiter: TokenBucket
+    request_canvas_limiter: TokenBucket
     record_strike: Callable[[str, str], Awaitable[bool]]
 
     async def reply(self, message: ServerMessage) -> None:
-        await self.websocket.send_text(encode_server_message(message))
+        await self.manager.send_to_room(self.room, self.identity.sid, message)
 
 
 def register_handler(

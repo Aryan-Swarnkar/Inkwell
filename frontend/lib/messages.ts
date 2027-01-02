@@ -1,5 +1,24 @@
 /** WebSocket message shapes and close codes, mirroring backend/app/schemas/ws.py. */
 
+import {
+  MAX_OPERATIONS,
+  MAX_POINTS_PER_MESSAGE,
+} from "./canvas/constants";
+import type { Operation, Point } from "./canvas/operations";
+import {
+  isBrushSize,
+  isInk,
+  isRecord,
+  isStrokeKind,
+  parseDrawOperation,
+  parseOperation,
+  parsePoint,
+  parsePoints,
+  parseStrokeOperation,
+  type DrawOperation,
+  type StrokeOperation,
+} from "./canvas/validate";
+
 export const WS_CLOSE_CODES = {
   IDLE_TIMEOUT: 1001,
   POLICY_VIOLATION: 1008,
@@ -11,6 +30,7 @@ export const WS_CLOSE_CODES = {
   BANNED: 4005,
   REPLACED: 4006,
   TOO_MANY_STRIKES: 4007,
+  SLOW_CONSUMER: 4008,
 } as const;
 
 export type WsCloseCode = (typeof WS_CLOSE_CODES)[keyof typeof WS_CLOSE_CODES];
@@ -94,6 +114,52 @@ export interface ThumbsUpMessage {
   payload: EmptyPayload;
 }
 
+export type StrokeStartPayload =
+  | { kind: "stroke"; ink: number; size: number; point: Point }
+  | { kind: "erase"; size: number; point: Point };
+
+export interface StrokeStartMessage {
+  type: "stroke_start";
+  payload: StrokeStartPayload;
+}
+
+export interface StrokePointsPayload {
+  points: Point[];
+}
+
+export interface StrokePointsMessage {
+  type: "stroke_points";
+  payload: StrokePointsPayload;
+}
+
+export interface StrokeEndPayload {
+  cancel?: boolean;
+}
+
+export interface StrokeEndMessage {
+  type: "stroke_end";
+  payload: StrokeEndPayload;
+}
+
+export interface CanvasOpPayload {
+  op: DrawOperation;
+}
+
+export interface CanvasOpMessage {
+  type: "canvas_op";
+  payload: CanvasOpPayload;
+}
+
+export interface CanvasUndoMessage {
+  type: "canvas_undo";
+  payload: EmptyPayload;
+}
+
+export interface RequestCanvasMessage {
+  type: "request_canvas";
+  payload: EmptyPayload;
+}
+
 export type ClientMessage =
   | HelloMessage
   | PongMessage
@@ -102,7 +168,13 @@ export type ClientMessage =
   | KickPlayerMessage
   | PickWordMessage
   | SendMessage
-  | ThumbsUpMessage;
+  | ThumbsUpMessage
+  | StrokeStartMessage
+  | StrokePointsMessage
+  | StrokeEndMessage
+  | CanvasOpMessage
+  | CanvasUndoMessage
+  | RequestCanvasMessage;
 
 export interface PingMessage {
   type: "ping";
@@ -360,6 +432,51 @@ export interface GameEndedMessage {
   payload: GameEndedPayload;
 }
 
+export type CanvasStrokeStartedPayload = StrokeStartPayload;
+
+export interface CanvasStrokeStartedMessage {
+  type: "canvas_stroke_started";
+  payload: CanvasStrokeStartedPayload;
+}
+
+export type CanvasStrokePointsPayload = StrokePointsPayload;
+
+export interface CanvasStrokePointsMessage {
+  type: "canvas_stroke_points";
+  payload: CanvasStrokePointsPayload;
+}
+
+export interface CanvasStrokeEndedPayload {
+  cancel: boolean;
+}
+
+export interface CanvasStrokeEndedMessage {
+  type: "canvas_stroke_ended";
+  payload: CanvasStrokeEndedPayload;
+}
+
+export type CanvasOpAppliedPayload = CanvasOpPayload;
+
+export interface CanvasOpAppliedMessage {
+  type: "canvas_op_applied";
+  payload: CanvasOpAppliedPayload;
+}
+
+export interface CanvasUndoneMessage {
+  type: "canvas_undone";
+  payload: EmptyPayload;
+}
+
+export interface CanvasStatePayload {
+  operations: Operation[];
+  active_stroke: StrokeOperation | null;
+}
+
+export interface CanvasStateMessage {
+  type: "canvas_state";
+  payload: CanvasStatePayload;
+}
+
 export type ServerMessage =
   | PingMessage
   | HelloOkMessage
@@ -383,7 +500,13 @@ export type ServerMessage =
   | SystemMessage
   | MutedMessage
   | ThumbsUpdateMessage
-  | GameEndedMessage;
+  | GameEndedMessage
+  | CanvasStrokeStartedMessage
+  | CanvasStrokePointsMessage
+  | CanvasStrokeEndedMessage
+  | CanvasOpAppliedMessage
+  | CanvasUndoneMessage
+  | CanvasStateMessage;
 
 export type ServerMessageType = ServerMessage["type"];
 
@@ -411,10 +534,12 @@ export interface ServerPayloadMap {
   muted: MutedPayload;
   thumbs_update: ThumbsUpdatePayload;
   game_ended: GameEndedPayload;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+  canvas_stroke_started: CanvasStrokeStartedPayload;
+  canvas_stroke_points: CanvasStrokePointsPayload;
+  canvas_stroke_ended: CanvasStrokeEndedPayload;
+  canvas_op_applied: CanvasOpAppliedPayload;
+  canvas_undone: EmptyPayload;
+  canvas_state: CanvasStatePayload;
 }
 
 function isInteger(value: unknown): value is number {
@@ -674,6 +799,88 @@ function parseRankingEntry(value: unknown): RankingEntry | null {
   return { sid, nickname, score, thumbs, rank };
 }
 
+function parseStrokeStartPayload(value: unknown): StrokeStartPayload | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const { kind, ink, size, point } = value;
+  if (!isStrokeKind(kind) || !isBrushSize(size)) {
+    return null;
+  }
+  const parsedPoint = parsePoint(point);
+  if (parsedPoint === null) {
+    return null;
+  }
+  if (kind === "stroke") {
+    if (!isInk(ink)) {
+      return null;
+    }
+    return { kind, ink, size, point: parsedPoint };
+  }
+  if (ink !== undefined && ink !== null) {
+    return null;
+  }
+  return { kind, size, point: parsedPoint };
+}
+
+function parseStrokePointsPayload(value: unknown): StrokePointsPayload | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const points = parsePoints(value.points, 1, MAX_POINTS_PER_MESSAGE);
+  if (points === null) {
+    return null;
+  }
+  return { points };
+}
+
+function parseStrokeEndedPayload(
+  value: unknown
+): CanvasStrokeEndedPayload | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const { cancel } = value;
+  if (cancel === undefined || cancel === null) {
+    return { cancel: false };
+  }
+  if (typeof cancel !== "boolean") {
+    return null;
+  }
+  return { cancel };
+}
+
+function parseCanvasStatePayload(
+  value: unknown
+): CanvasStatePayload | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const { operations, active_stroke: activeStroke } = value;
+  if (!Array.isArray(operations) || operations.length > MAX_OPERATIONS) {
+    return null;
+  }
+  const parsedOperations: Operation[] = [];
+  for (const item of operations) {
+    const operation = parseOperation(item);
+    if (operation === null) {
+      return null;
+    }
+    parsedOperations.push(operation);
+  }
+  let parsedActive: StrokeOperation | null = null;
+  if (activeStroke !== undefined && activeStroke !== null) {
+    parsedActive = parseStrokeOperation(activeStroke);
+    if (parsedActive === null) {
+      return null;
+    }
+  }
+  return {
+    operations: parsedOperations,
+    active_stroke: parsedActive,
+  };
+}
+
 export function parseServerMessage(raw: string): ServerMessage | null {
   let decoded: unknown;
   try {
@@ -916,6 +1123,46 @@ export function parseServerMessage(raw: string): ServerMessage | null {
           server_now_ms: payload.server_now_ms,
         },
       };
+    }
+    case "canvas_stroke_started": {
+      const start = parseStrokeStartPayload(payload);
+      if (start === null) {
+        return null;
+      }
+      return { type, payload: start };
+    }
+    case "canvas_stroke_points": {
+      const points = parseStrokePointsPayload(payload);
+      if (points === null) {
+        return null;
+      }
+      return { type, payload: points };
+    }
+    case "canvas_stroke_ended": {
+      const ended = parseStrokeEndedPayload(payload);
+      if (ended === null) {
+        return null;
+      }
+      return { type, payload: ended };
+    }
+    case "canvas_op_applied": {
+      const op = parseDrawOperation(payload.op);
+      if (op === null) {
+        return null;
+      }
+      return { type, payload: { op } };
+    }
+    case "canvas_undone":
+      if (!isEmptyPayload(payload)) {
+        return null;
+      }
+      return { type, payload };
+    case "canvas_state": {
+      const canvasState = parseCanvasStatePayload(payload);
+      if (canvasState === null) {
+        return null;
+      }
+      return { type, payload: canvasState };
     }
     default:
       return null;

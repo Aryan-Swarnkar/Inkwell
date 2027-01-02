@@ -1,6 +1,16 @@
 from typing import Any
 
 
+def receive_join_snapshot(websocket: Any) -> dict[str, Any]:
+    """Consume a join's room_state plus canvas_state; return room_state."""
+    room_state = websocket.receive_json()
+    assert room_state["type"] == "room_state"
+    canvas_state = websocket.receive_json()
+    assert canvas_state["type"] == "canvas_state"
+    assert canvas_state["payload"] == {"operations": [], "active_stroke": None}
+    return room_state
+
+
 def assert_lobby_room_state(
     message: dict[str, Any],
     *,

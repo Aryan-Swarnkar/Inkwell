@@ -5,7 +5,17 @@ from app.game.events import to_ms
 from app.game.hints import build_pattern
 from app.game.models import Player, Room
 from app.game.settings import RoomSettings
-from app.game.state import PHASE_CHOOSING_WORD, PHASE_LOBBY
+from app.game.state import (
+    PHASE_CHOOSING_WORD,
+    PHASE_DRAWING,
+    PHASE_LOBBY,
+    PHASE_TURN_END,
+)
+from app.schemas.canvas import (
+    CanvasStatePayload,
+    operation_to_payload,
+    stroke_operation_to_payload,
+)
 from app.schemas.ws import (
     ChatMessagePayload,
     PlayerPayload,
@@ -99,4 +109,19 @@ def build_room_state(room: Room, recipient_sid: str, now: datetime) -> RoomState
         chat_history=chat_history,
         ends_at_ms=ends_at_ms,
         server_now_ms=to_ms(now),
+    )
+
+
+def build_canvas_state(room: Room) -> CanvasStatePayload:
+    """Build the canvas snapshot; outside a live turn the canvas is empty."""
+    game = room.game
+    if game is None or room.phase not in {PHASE_DRAWING, PHASE_TURN_END}:
+        return CanvasStatePayload(operations=[], active_stroke=None)
+    return CanvasStatePayload(
+        operations=[operation_to_payload(op) for op in game.canvas.operations],
+        active_stroke=(
+            stroke_operation_to_payload(game.canvas.active)
+            if game.canvas.active is not None
+            else None
+        ),
     )

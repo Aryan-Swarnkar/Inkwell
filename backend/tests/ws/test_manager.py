@@ -1,10 +1,12 @@
+import asyncio
 from typing import cast
 
 import pytest
 from starlette.websockets import WebSocket
 
 from app.schemas.ws import ErrorMessage, ErrorPayload
-from app.ws.manager import ConnectionManager
+from app.ws.close_codes import WS_CLOSE_SLOW_CONSUMER
+from app.ws.manager import SEND_QUEUE_MAX_FRAMES, ConnectionManager
 
 
 class FakeWebSocket:
@@ -73,3 +75,54 @@ async def test_replacing_connection_closes_old_and_old_cleanup_keeps_new() -> No
     assert await manager.send_to("sid-1", message) == 1
     assert old.sent == []
     assert len(new.sent) == 1
+
+
+class StalledWebSocket(FakeWebSocket):
+    def __init__(self) -> None:
+        super().__init__()
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def send_text(self, data: str) -> None:
+        self.sent.append(data)
+        self.started.set()
+        await self.release.wait()
+
+
+@pytest.mark.asyncio
+async def test_slow_consumer_queue_overflow_closes_only_slow_socket() -> None:
+    manager = ConnectionManager()
+    slow = StalledWebSocket()
+    fast = FakeWebSocket()
+    message = ErrorMessage(payload=ErrorPayload(code="test", message="Hello."))
+
+    await manager.connect("ABCD", "slow", cast(WebSocket, slow))
+    await manager.connect("ABCD", "fast", cast(WebSocket, fast))
+
+    assert await manager.broadcast("ABCD", message) == 2
+    await slow.started.wait()
+
+    # One frame is stuck in send_text; fill the bounded queue and then overflow.
+    for _ in range(SEND_QUEUE_MAX_FRAMES):
+        assert await manager.broadcast("ABCD", message) == 2
+    assert slow.closed_with == []
+    overflow = await manager.broadcast("ABCD", message)
+    assert overflow == 1
+
+    for _ in range(5):
+        await asyncio.sleep(0)
+        if slow.closed_with:
+            break
+    assert slow.closed_with == [WS_CLOSE_SLOW_CONSUMER]
+
+    for _ in range(10):
+        await asyncio.sleep(0)
+        if len(fast.sent) == SEND_QUEUE_MAX_FRAMES + 2:
+            break
+    assert len(fast.sent) == SEND_QUEUE_MAX_FRAMES + 2
+    assert len(slow.sent) == 1
+    assert await manager.broadcast("ABCD", message) == 1
+
+    slow.release.set()
+    manager.disconnect("ABCD", "slow", cast(WebSocket, slow))
+    manager.disconnect("ABCD", "fast", cast(WebSocket, fast))

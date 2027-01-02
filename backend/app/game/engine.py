@@ -1,6 +1,8 @@
 import random
 from datetime import datetime, timedelta
 
+from app.game import canvas as canvas_game
+from app.game.canvas import CanvasState
 from app.game.errors import (
     AlreadyVotedError,
     InvalidChoiceError,
@@ -115,9 +117,13 @@ def _start_game_end(room: Room, now: datetime) -> list[Event]:
         return []
     if room.phase == PHASE_GAME_END:
         return []
+    was_drawing = room.phase == PHASE_DRAWING
     room.phase = PHASE_GAME_END
     game.phase_deadline = now + timedelta(seconds=GAME_END_SECONDS)
-    return [
+    events: list[Event] = []
+    if was_drawing:
+        events.extend(canvas_game.finish_turn(game.canvas))
+    events.append(
         Event(
             scope=SCOPE_ALL,
             type="game_ended",
@@ -127,7 +133,8 @@ def _start_game_end(room: Room, now: datetime) -> list[Event]:
                 server_now_ms=to_ms(now),
             ),
         )
-    ]
+    )
+    return events
 
 
 def _enter_choosing_word(
@@ -152,6 +159,7 @@ def _enter_choosing_word(
     game.reveal_order = []
     game.thumbs_voters = set()
     game.turn_had_drawing = False
+    game.canvas = CanvasState()
     room.phase = PHASE_CHOOSING_WORD
     deadline = now + timedelta(seconds=CHOOSING_WORD_SECONDS)
     game.phase_deadline = deadline
@@ -245,6 +253,7 @@ def _start_drawing(room: Room, now: datetime, rng: random.Random) -> list[Event]
     deadline = now + timedelta(seconds=room.settings.draw_time)
     game.phase_deadline = deadline
     game.turn_had_drawing = True
+    game.canvas = CanvasState()
     room.phase = PHASE_DRAWING
     order, max_reveals = plan_reveals(game.word, rng)
     game.revealed_indices = []
@@ -315,9 +324,13 @@ def end_turn(room: Room, now: datetime) -> list[Event]:
     game = room.game
     if game is None or room.phase not in {PHASE_CHOOSING_WORD, PHASE_DRAWING}:
         return []
+    was_drawing = room.phase == PHASE_DRAWING
     room.phase = PHASE_TURN_END
     game.phase_deadline = now + timedelta(seconds=TURN_END_SECONDS)
-    return [
+    events: list[Event] = []
+    if was_drawing:
+        events.extend(canvas_game.finish_turn(game.canvas))
+    events.append(
         Event(
             scope=SCOPE_ALL,
             type="turn_ended",
@@ -327,7 +340,17 @@ def end_turn(room: Room, now: datetime) -> list[Event]:
                 scores=_scores(room),
             ),
         )
-    ]
+    )
+    return events
+
+
+def require_canvas_drawer(room: Room, actor_sid: str) -> None:
+    """Canvas mutations are allowed only for the drawer while drawing."""
+    game = room.game
+    if game is None or room.phase != PHASE_DRAWING:
+        raise WrongPhaseError("Drawing is only allowed while someone is drawing.")
+    if actor_sid != game.drawer_sid:
+        raise NotDrawerError("Only the drawer can draw.")
 
 
 def cast_thumbs(room: Room, actor_sid: str) -> list[Event]:

@@ -19,6 +19,8 @@ import { normalizePressure } from "@/lib/canvas/pressure";
 import { renderAll, renderOperation } from "@/lib/canvas/render";
 import { normalizeShapeGeometry } from "@/lib/canvas/shapes";
 import type { Tool } from "@/lib/canvas/use-tool-state";
+import type { StrokeOperation } from "@/lib/canvas/validate";
+import type { StrokeStartPayload } from "@/lib/messages";
 import { cn } from "@/lib/utils";
 
 export interface DrawingCanvasProps {
@@ -29,6 +31,10 @@ export interface DrawingCanvasProps {
   readOnly?: boolean;
   ariaLabel: string;
   onCommit: (operation: Operation) => boolean;
+  onStrokeStart?: (start: StrokeStartPayload) => void;
+  onStrokePoints?: (points: Point[]) => void;
+  onStrokeEnd?: (cancel: boolean) => void;
+  activeStroke?: StrokeOperation | null;
 }
 
 interface ActiveFreehand {
@@ -113,6 +119,10 @@ export function DrawingCanvas({
   readOnly = false,
   ariaLabel,
   onCommit,
+  onStrokeStart,
+  onStrokePoints,
+  onStrokeEnd,
+  activeStroke = null,
 }: DrawingCanvasProps) {
   const baseCanvasRef = useRef<HTMLCanvasElement>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -150,12 +160,48 @@ export function DrawingCanvas({
   }, [ops, getPalette, clearOverlay]);
 
   useEffect(() => {
+    if (activeRef.current !== null) {
+      return;
+    }
+    const ctx = overlayCanvasRef.current?.getContext("2d");
+    if (!ctx) {
+      return;
+    }
+    ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+    if (activeStroke !== null) {
+      renderOperation(ctx, activeStroke, getPalette());
+    }
+  }, [activeStroke, ops, getPalette]);
+
+  useEffect(() => {
     if (!readOnly) {
       return;
     }
+    const active = activeRef.current;
+    if (active === null) {
+      return;
+    }
     activeRef.current = null;
+    const canvas = overlayCanvasRef.current;
+    if (canvas?.hasPointerCapture(active.pointerId)) {
+      canvas.releasePointerCapture(active.pointerId);
+    }
+    // The turn ended mid-stroke: keep the locally drawn stroke visible in
+    // the turn-end overlay instead of silently dropping it.
+    if (active.kind !== "shape") {
+      onCommit(
+        active.kind === "erase"
+          ? { kind: "erase", size: active.size, points: active.points }
+          : {
+              kind: "stroke",
+              ink: active.ink,
+              size: active.size,
+              points: active.points,
+            }
+      );
+    }
     clearOverlay();
-  }, [readOnly, clearOverlay]);
+  }, [readOnly, clearOverlay, onCommit]);
 
   const drawPreview = useCallback(() => {
     const active = activeRef.current;
@@ -276,22 +322,26 @@ export function DrawingCanvas({
     }
     event.preventDefault();
     const native = event.nativeEvent;
+    const startPoint = pointerPoint(
+      canvas,
+      event.clientX,
+      event.clientY,
+      native.pointerType,
+      native.pressure
+    );
     activeRef.current = {
       pointerId: event.pointerId,
       kind: tool === "eraser" ? "erase" : "stroke",
       ink,
       size,
-      points: [
-        pointerPoint(
-          canvas,
-          event.clientX,
-          event.clientY,
-          native.pointerType,
-          native.pressure
-        ),
-      ],
+      points: [startPoint],
     };
     canvas.setPointerCapture(event.pointerId);
+    if (tool === "eraser") {
+      onStrokeStart?.({ kind: "erase", size, point: startPoint });
+    } else {
+      onStrokeStart?.({ kind: "stroke", ink, size, point: startPoint });
+    }
     drawPreview();
   }
 
@@ -328,7 +378,7 @@ export function DrawingCanvas({
         ? native.getCoalescedEvents()
         : [];
     const samples = coalesced.length > 0 ? coalesced : [native];
-    let changed = false;
+    const added: Point[] = [];
     for (const sample of samples) {
       if (sample.pointerId !== active.pointerId) {
         continue;
@@ -345,10 +395,11 @@ export function DrawingCanvas({
         sample.pressure
       );
       if (appendPointIfFar(active.points, samplePoint)) {
-        changed = true;
+        added.push(samplePoint);
       }
     }
-    if (changed) {
+    if (added.length > 0) {
+      onStrokePoints?.(added);
       drawPreview();
     }
   }
@@ -406,7 +457,9 @@ export function DrawingCanvas({
         native.pointerType,
         native.pressure
       );
-      appendPointIfFar(active.points, finalPoint);
+      if (appendPointIfFar(active.points, finalPoint)) {
+        onStrokePoints?.([finalPoint]);
+      }
     }
 
     activeRef.current = null;
@@ -423,6 +476,7 @@ export function DrawingCanvas({
             size: active.size,
             points: active.points,
           };
+    onStrokeEnd?.(false);
     const accepted = onCommit(operation);
     if (!accepted) {
       clearOverlay();
@@ -439,6 +493,9 @@ export function DrawingCanvas({
     }
     activeRef.current = null;
     clearOverlay();
+    if (active.kind !== "shape") {
+      onStrokeEnd?.(true);
+    }
   }
 
   return (

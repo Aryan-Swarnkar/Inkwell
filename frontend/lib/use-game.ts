@@ -84,7 +84,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         totalRounds: payload.total_rounds,
         drawerSid: payload.drawer_sid,
         turnKey:
-          payload.phase === "drawing"
+          payload.phase === "drawing" || payload.phase === "turn_end"
             ? `${payload.round}:${payload.drawer_sid}`
             : null,
         pattern: payload.pattern,
@@ -174,7 +174,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       return {
         ...state,
         phase: "turn_end",
-        turnKey: null,
+        turnKey: state.turnKey,
         pattern: null,
         word: action.payload.word,
         choices: null,

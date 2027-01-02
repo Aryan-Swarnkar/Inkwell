@@ -3,6 +3,19 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from app.schemas.canvas import (
+    CanvasOpAppliedPayload,
+    CanvasOpPayload,
+    CanvasStatePayload,
+    CanvasStrokeEndedPayload,
+    CanvasStrokePointsPayload,
+    CanvasStrokeStartedPayload,
+    CanvasUndonePayload,
+    StrokeEndPayload,
+    StrokePointsPayload,
+    StrokeStartPayload,
+)
+
 
 class InvalidMessageError(Exception):
     """Raised when a client frame is not a valid typed message."""
@@ -104,6 +117,48 @@ class ThumbsUpMessage(BaseModel):
     payload: EmptyPayload
 
 
+class StrokeStartMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["stroke_start"] = "stroke_start"
+    payload: StrokeStartPayload
+
+
+class StrokePointsMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["stroke_points"] = "stroke_points"
+    payload: StrokePointsPayload
+
+
+class StrokeEndMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["stroke_end"] = "stroke_end"
+    payload: StrokeEndPayload
+
+
+class CanvasOpMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["canvas_op"] = "canvas_op"
+    payload: CanvasOpPayload
+
+
+class CanvasUndoMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["canvas_undo"] = "canvas_undo"
+    payload: EmptyPayload
+
+
+class RequestCanvasMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["request_canvas"] = "request_canvas"
+    payload: EmptyPayload
+
+
 ClientMessage = Annotated[
     HelloMessage
     | PongMessage
@@ -112,7 +167,13 @@ ClientMessage = Annotated[
     | KickPlayerMessage
     | PickWordMessage
     | SendMessage
-    | ThumbsUpMessage,
+    | ThumbsUpMessage
+    | StrokeStartMessage
+    | StrokePointsMessage
+    | StrokeEndMessage
+    | CanvasOpMessage
+    | CanvasUndoMessage
+    | RequestCanvasMessage,
     Field(discriminator="type"),
 ]
 
@@ -373,6 +434,36 @@ class GameEndedMessage(BaseModel):
     payload: GameEndedPayload
 
 
+class CanvasStrokeStartedMessage(BaseModel):
+    type: Literal["canvas_stroke_started"] = "canvas_stroke_started"
+    payload: CanvasStrokeStartedPayload
+
+
+class CanvasStrokePointsMessage(BaseModel):
+    type: Literal["canvas_stroke_points"] = "canvas_stroke_points"
+    payload: CanvasStrokePointsPayload
+
+
+class CanvasStrokeEndedMessage(BaseModel):
+    type: Literal["canvas_stroke_ended"] = "canvas_stroke_ended"
+    payload: CanvasStrokeEndedPayload
+
+
+class CanvasOpAppliedMessage(BaseModel):
+    type: Literal["canvas_op_applied"] = "canvas_op_applied"
+    payload: CanvasOpAppliedPayload
+
+
+class CanvasUndoneMessage(BaseModel):
+    type: Literal["canvas_undone"] = "canvas_undone"
+    payload: CanvasUndonePayload
+
+
+class CanvasStateMessage(BaseModel):
+    type: Literal["canvas_state"] = "canvas_state"
+    payload: CanvasStatePayload
+
+
 ServerMessage = (
     PingMessage
     | HelloOkMessage
@@ -397,6 +488,12 @@ ServerMessage = (
     | MutedMessage
     | ThumbsUpdateMessage
     | GameEndedMessage
+    | CanvasStrokeStartedMessage
+    | CanvasStrokePointsMessage
+    | CanvasStrokeEndedMessage
+    | CanvasOpAppliedMessage
+    | CanvasUndoneMessage
+    | CanvasStateMessage
 )
 
 CLIENT_MESSAGE_TYPES = frozenset(
@@ -409,6 +506,12 @@ CLIENT_MESSAGE_TYPES = frozenset(
         "pick_word",
         "send_message",
         "thumbs_up",
+        "stroke_start",
+        "stroke_points",
+        "stroke_end",
+        "canvas_op",
+        "canvas_undo",
+        "request_canvas",
     }
 )
 _CLIENT_MESSAGE_ADAPTER: TypeAdapter[ClientMessage] = TypeAdapter(ClientMessage)

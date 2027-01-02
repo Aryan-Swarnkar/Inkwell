@@ -26,6 +26,7 @@ from app.ws.close_codes import (
 from app.ws.endpoint import room_socket
 from app.ws.router import HandlerContext
 from tests.conftest import TEST_SESSION_SECRET
+from tests.ws.helpers import receive_join_snapshot
 
 ROOM_CODE = "ABCD"
 TEST_ORIGIN = "http://localhost:3000"
@@ -92,7 +93,7 @@ def test_hello_returns_hello_ok_for_valid_cookie_and_room(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers()
     ) as websocket:
-        assert websocket.receive_json()["type"] == "room_state"
+        receive_join_snapshot(websocket)
         websocket.send_json({"type": "hello", "payload": {}})
         assert websocket.receive_json() == {
             "type": "hello_ok",
@@ -110,7 +111,7 @@ def test_pong_is_accepted_without_error(app: FastAPI, client: TestClient) -> Non
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers()
     ) as websocket:
-        assert websocket.receive_json()["type"] == "room_state"
+        receive_join_snapshot(websocket)
         websocket.send_json({"type": "pong", "payload": {}})
         websocket.send_json({"type": "hello", "payload": {}})
         assert websocket.receive_json()["type"] == "hello_ok"
@@ -160,7 +161,7 @@ def test_second_connection_same_sid_closes_first_with_4006(
     headers = _headers()
 
     with client.websocket_connect(f"/ws/rooms/{ROOM_CODE}", headers=headers) as first:
-        assert first.receive_json()["type"] == "room_state"
+        receive_join_snapshot(first)
         first.send_json({"type": "hello", "payload": {}})
         assert first.receive_json()["type"] == "hello_ok"
 
@@ -171,7 +172,7 @@ def test_second_connection_same_sid_closes_first_with_4006(
                 first.receive_json()
             assert exc_info.value.code == WS_CLOSE_REPLACED
 
-            assert second.receive_json()["type"] == "room_state"
+            receive_join_snapshot(second)
             second.send_json({"type": "hello", "payload": {}})
             assert second.receive_json()["type"] == "hello_ok"
 
@@ -182,7 +183,7 @@ def test_oversized_frame_closes_1009(app: FastAPI, client: TestClient) -> None:
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers()
     ) as websocket:
-        assert websocket.receive_json()["type"] == "room_state"
+        receive_join_snapshot(websocket)
         websocket.send_text("x" * (8 * 1024 + 1))
         with pytest.raises(WebSocketDisconnect) as exc_info:
             websocket.receive_json()
@@ -197,7 +198,7 @@ def test_malformed_and_unknown_messages_return_errors_and_ten_strikes_close_4007
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers()
     ) as websocket:
-        assert websocket.receive_json()["type"] == "room_state"
+        receive_join_snapshot(websocket)
         websocket.send_text("{not json")
         malformed = websocket.receive_json()
         assert malformed["type"] == "error"
@@ -227,7 +228,7 @@ def test_known_type_with_invalid_payload_returns_error(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers()
     ) as websocket:
-        assert websocket.receive_json()["type"] == "room_state"
+        receive_join_snapshot(websocket)
         websocket.send_json({"type": "hello", "payload": {"extra": True}})
         error = websocket.receive_json()
         assert error["type"] == "error"
@@ -242,7 +243,7 @@ def test_json_safety_limit_failures_return_invalid_message(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers()
     ) as websocket:
-        assert websocket.receive_json()["type"] == "room_state"
+        receive_join_snapshot(websocket)
         for frame in ("9" * 5000, "[" * 3000 + "]" * 3000):
             websocket.send_text(frame)
             error = websocket.receive_json()
@@ -278,7 +279,7 @@ def test_handler_exception_returns_error_and_keeps_connection_open(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers()
         ) as websocket,
     ):
-        assert websocket.receive_json()["type"] == "room_state"
+        receive_join_snapshot(websocket)
         websocket.send_json({"type": "hello", "payload": {}})
         first = websocket.receive_json()
         assert first["type"] == "error"
@@ -307,7 +308,7 @@ def test_silent_client_is_dropped_after_idle_timeout(settings: Settings) -> None
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers()
         ) as websocket:
-            assert websocket.receive_json()["type"] == "room_state"
+            receive_join_snapshot(websocket)
             first = websocket.receive_json()
             assert first == {"type": "ping", "payload": {}}
 
@@ -330,7 +331,7 @@ def test_answering_pings_keeps_connection_alive(settings: Settings) -> None:
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers()
         ) as websocket:
-            assert websocket.receive_json()["type"] == "room_state"
+            receive_join_snapshot(websocket)
             for _ in range(2):
                 ping = websocket.receive_json()
                 assert ping == {"type": "ping", "payload": {}}
@@ -393,7 +394,7 @@ def test_established_socket_closes_4001_when_session_expires(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=headers
     ) as websocket:
-        assert websocket.receive_json()["type"] == "room_state"
+        receive_join_snapshot(websocket)
         websocket.send_json({"type": "hello", "payload": {}})
         assert websocket.receive_json()["type"] == "hello_ok"
 

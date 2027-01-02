@@ -1,6 +1,8 @@
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from app.game.canvas import CanvasState
+
 PHASE_LOBBY = "lobby"
 PHASE_CHOOSING_WORD = "choosing_word"
 PHASE_DRAWING = "drawing"
@@ -34,3 +36,4 @@ class GameState:
     thumbs_received: dict[str, int] = field(default_factory=dict)
     thumbs_voters: set[str] = field(default_factory=set)
     turn_had_drawing: bool = False
+    canvas: CanvasState = field(default_factory=CanvasState)

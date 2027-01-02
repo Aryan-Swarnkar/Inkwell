@@ -1,9 +1,11 @@
 import random
 from collections.abc import Callable
 from datetime import datetime
+from typing import Literal
 
 from app.core.errors import RoomNotFoundError
 from app.core.profanity import censor as censor_text
+from app.game import canvas as canvas_game
 from app.game import engine
 from app.game.chat import route_message
 from app.game.events import (
@@ -29,8 +31,23 @@ from app.game.events import (
 from app.game.hints import reveal_deadlines
 from app.game.lobby import validate_start_game
 from app.game.models import Player, Room
-from app.game.state import PHASE_DRAWING, PHASE_LOBBY
+from app.game.state import PHASE_DRAWING, PHASE_LOBBY, GameState
+from app.schemas.canvas import (
+    CanvasOpAppliedPayload,
+    CanvasStrokeEndedPayload,
+    CanvasStrokePointsPayload,
+    CanvasStrokeStartedPayload,
+    CanvasUndonePayload,
+    draw_operation_to_payload,
+    point_to_payload,
+)
 from app.schemas.ws import (
+    CanvasOpAppliedMessage,
+    CanvasStateMessage,
+    CanvasStrokeEndedMessage,
+    CanvasStrokePointsMessage,
+    CanvasStrokeStartedMessage,
+    CanvasUndoneMessage,
     ChatMessage,
     ChooseWordMessage,
     GameEndedMessage,
@@ -62,7 +79,7 @@ from app.schemas.ws import TurnEndedPayload as TurnEndedSchemaPayload
 from app.schemas.ws import TurnStartedPayload as TurnStartedSchemaPayload
 from app.schemas.ws import YourWordPayload as YourWordSchemaPayload
 from app.services.game_runner import Clock, GameRunner, utc_now
-from app.services.snapshots import build_room_state
+from app.services.snapshots import build_canvas_state, build_room_state
 from app.store.base import RoomStore
 from app.ws.manager import ConnectionManager
 
@@ -168,6 +185,35 @@ def _to_server_message(event: Event) -> ServerMessage:
                 server_now_ms=payload.server_now_ms,
             )
         )
+    if event.type == "canvas_stroke_started":
+        assert isinstance(payload, canvas_game.StrokeStarted)
+        return CanvasStrokeStartedMessage(
+            payload=CanvasStrokeStartedPayload(
+                kind=payload.kind,
+                ink=payload.ink,
+                size=payload.size,
+                point=point_to_payload(payload.point),
+            )
+        )
+    if event.type == "canvas_stroke_points":
+        assert isinstance(payload, canvas_game.StrokePoints)
+        return CanvasStrokePointsMessage(
+            payload=CanvasStrokePointsPayload(
+                points=[point_to_payload(point) for point in payload.points]
+            )
+        )
+    if event.type == "canvas_stroke_ended":
+        assert isinstance(payload, canvas_game.StrokeEnded)
+        return CanvasStrokeEndedMessage(
+            payload=CanvasStrokeEndedPayload(cancel=payload.cancel)
+        )
+    if event.type == "canvas_op_applied":
+        assert isinstance(payload, canvas_game.OpApplied)
+        return CanvasOpAppliedMessage(
+            payload=CanvasOpAppliedPayload(op=draw_operation_to_payload(payload.op))
+        )
+    if event.type == "canvas_undone":
+        return CanvasUndoneMessage(payload=CanvasUndonePayload())
     raise ValueError(f"Unknown server event type: {event.type}")
 
 
@@ -358,6 +404,90 @@ class GameService:
                     raise RoomNotFoundError()
                 events = engine.cast_thumbs(room, actor_sid)
                 await self._dispatch_locked(room, events)
+        except KeyError as exc:
+            raise RoomNotFoundError() from exc
+
+    async def _mutate_canvas(
+        self,
+        room_code: str,
+        actor_sid: str,
+        action: Callable[[GameState], list[Event]],
+    ) -> None:
+        try:
+            async with self._store.lock(room_code):
+                room = await self._store.get(room_code)
+                if room is None or room.game is None:
+                    raise RoomNotFoundError()
+                engine.require_canvas_drawer(room, actor_sid)
+                events = action(room.game)
+                await self._dispatch_locked(room, events)
+        except KeyError as exc:
+            raise RoomNotFoundError() from exc
+
+    async def stroke_start(
+        self,
+        room_code: str,
+        actor_sid: str,
+        kind: Literal["stroke", "erase"],
+        ink: int | None,
+        size: canvas_game.BrushSize,
+        point: canvas_game.Point,
+    ) -> None:
+        await self._mutate_canvas(
+            room_code,
+            actor_sid,
+            lambda game: canvas_game.start_stroke(game.canvas, kind, ink, size, point),
+        )
+
+    async def stroke_points(
+        self,
+        room_code: str,
+        actor_sid: str,
+        points: list[canvas_game.Point],
+    ) -> None:
+        await self._mutate_canvas(
+            room_code,
+            actor_sid,
+            lambda game: canvas_game.add_points(game.canvas, points),
+        )
+
+    async def stroke_end(self, room_code: str, actor_sid: str, cancel: bool) -> None:
+        await self._mutate_canvas(
+            room_code,
+            actor_sid,
+            lambda game: canvas_game.end_stroke(game.canvas, cancel=cancel),
+        )
+
+    async def canvas_op(
+        self,
+        room_code: str,
+        actor_sid: str,
+        op: canvas_game.DrawOperation,
+    ) -> None:
+        await self._mutate_canvas(
+            room_code,
+            actor_sid,
+            lambda game: canvas_game.apply_op(game.canvas, op),
+        )
+
+    async def canvas_undo(self, room_code: str, actor_sid: str) -> None:
+        await self._mutate_canvas(
+            room_code,
+            actor_sid,
+            lambda game: canvas_game.apply_undo(game.canvas),
+        )
+
+    async def request_canvas(self, room_code: str, sid: str) -> None:
+        try:
+            async with self._store.lock(room_code):
+                room = await self._store.get(room_code)
+                if room is None:
+                    raise RoomNotFoundError()
+                await self._manager.send_to_room(
+                    room_code,
+                    sid,
+                    CanvasStateMessage(payload=build_canvas_state(room)),
+                )
         except KeyError as exc:
             raise RoomNotFoundError() from exc
 

@@ -11,7 +11,16 @@ from starlette.websockets import WebSocketDisconnect, WebSocketDisconnected
 from app.core.auth import identity_from_cookies
 from app.core.config import Settings
 from app.core.errors import RoomFullError, RoomNotFoundError
-from app.core.rate_limit import ChatLimiter
+from app.core.rate_limit import (
+    DRAWING_INTENTS_BURST,
+    DRAWING_INTENTS_PER_SECOND,
+    REQUEST_CANVAS_BURST,
+    REQUEST_CANVAS_PER_SECOND,
+    STROKE_POINTS_BURST,
+    STROKE_POINTS_PER_SECOND,
+    ChatLimiter,
+    TokenBucket,
+)
 from app.game.lobby import KickedFromRoomError
 from app.game.rooms import normalize_code
 from app.schemas.ws import (
@@ -25,10 +34,7 @@ from app.schemas.ws import (
     PlayerJoinedMessage,
     PlayerLeftMessage,
     PlayerLeftPayload,
-    RoomStateMessage,
-    ServerMessage,
     UnknownMessageTypeError,
-    encode_server_message,
     parse_client_message,
 )
 from app.services.rooms import RoomsService
@@ -46,6 +52,7 @@ from app.ws.close_codes import (
 )
 from app.ws.manager import ConnectionManager
 from app.ws.router import HandlerContext, dispatch
+from app.ws.snapshot import send_snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -65,21 +72,6 @@ async def _accept_and_close(websocket: WebSocket, code: int) -> None:
     with suppress(WebSocketDisconnect, WebSocketDisconnected, RuntimeError):
         await websocket.accept()
     await _safe_close(websocket, code)
-
-
-async def _send_message(websocket: WebSocket, message: ServerMessage) -> bool:
-    try:
-        await websocket.send_text(encode_server_message(message))
-    except (WebSocketDisconnect, WebSocketDisconnected, RuntimeError):
-        return False
-    return True
-
-
-async def _send_error(websocket: WebSocket, code: str, message: str) -> bool:
-    return await _send_message(
-        websocket,
-        ErrorMessage(payload=ErrorPayload(code=code, message=message)),
-    )
 
 
 @router.websocket("/ws/rooms/{code}")
@@ -130,9 +122,11 @@ async def room_socket(websocket: WebSocket, code: str) -> None:
             return
         joined = True
 
-        # Register before sending so a replacement socket closes the old one
-        # with 4006 and the old socket's cleanup sees it is no longer current.
-        await manager.connect(room_code, identity.sid, websocket)
+        # Register and send both snapshots under one room lock so no live
+        # canvas event can interleave between room_state and canvas_state.
+        if not await send_snapshot(store, manager, room_code, identity.sid, websocket):
+            await _safe_close(websocket, WS_CLOSE_ROOM_NOT_FOUND)
+            return
         strikes: deque[float] = deque()
 
         async def record_strike(error_code: str, error_message: str) -> bool:
@@ -141,12 +135,19 @@ async def room_socket(websocket: WebSocket, code: str) -> None:
                 strikes.popleft()
             strikes.append(now)
 
-            delivered = await _send_error(websocket, error_code, error_message)
+            delivered = await manager.send_to_room(
+                room_code,
+                identity.sid,
+                ErrorMessage(
+                    payload=ErrorPayload(code=error_code, message=error_message)
+                ),
+            )
             if len(strikes) >= MAX_STRIKES:
-                await _safe_close(websocket, WS_CLOSE_TOO_MANY_STRIKES)
+                await manager.close(room_code, identity.sid, WS_CLOSE_TOO_MANY_STRIKES)
                 return True
             return not delivered
 
+        monotonic = time.monotonic
         ctx = HandlerContext(
             identity=identity,
             room=room_code,
@@ -157,12 +158,23 @@ async def room_socket(websocket: WebSocket, code: str) -> None:
             game_service=game_service,
             # Limiter state is per connection and dropped when this socket exits.
             chat_limiter=ChatLimiter(lambda: datetime.now(UTC)),
+            stroke_points_limiter=TokenBucket(
+                STROKE_POINTS_PER_SECOND,
+                STROKE_POINTS_BURST,
+                monotonic,
+            ),
+            drawing_limiter=TokenBucket(
+                DRAWING_INTENTS_PER_SECOND,
+                DRAWING_INTENTS_BURST,
+                monotonic,
+            ),
+            request_canvas_limiter=TokenBucket(
+                REQUEST_CANVAS_PER_SECOND,
+                REQUEST_CANVAS_BURST,
+                monotonic,
+            ),
             record_strike=record_strike,
         )
-        if not await _send_message(
-            websocket, RoomStateMessage(payload=join_outcome.room_state)
-        ):
-            return
         if join_outcome.joined_player is not None:
             await manager.broadcast(
                 room_code,
@@ -174,7 +186,6 @@ async def room_socket(websocket: WebSocket, code: str) -> None:
             identity.expires_at.timestamp() - time.time(),
         )
         last_activity = time.monotonic()
-        ping_frame = encode_server_message(PingMessage(payload=EmptyPayload()))
 
         async def receive_loop() -> None:
             nonlocal last_activity
@@ -239,9 +250,12 @@ async def room_socket(websocket: WebSocket, code: str) -> None:
                     await _safe_close(websocket, WS_CLOSE_IDLE_TIMEOUT)
                     return
                 if now >= next_ping:
-                    try:
-                        await websocket.send_text(ping_frame)
-                    except (WebSocketDisconnect, WebSocketDisconnected, RuntimeError):
+                    delivered = await manager.send_to_room(
+                        room_code,
+                        identity.sid,
+                        PingMessage(payload=EmptyPayload()),
+                    )
+                    if not delivered:
                         return
                     next_ping = now + settings.ws_ping_interval_seconds
 

@@ -12,6 +12,7 @@ from app.game import hints as game_hints
 from app.game.hints import build_pattern
 from app.game.models import Room
 from tests.conftest import TEST_SESSION_SECRET
+from tests.ws.helpers import receive_join_snapshot
 
 ROOM_CODE = "ABC234"
 TEST_ORIGIN = "http://localhost:3000"
@@ -57,11 +58,11 @@ def test_two_clients_start_game_only_drawer_gets_choose_word_and_word(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        assert host.receive_json()["type"] == "room_state"
+        receive_join_snapshot(host)
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
         ) as second:
-            assert second.receive_json()["type"] == "room_state"
+            receive_join_snapshot(second)
             assert host.receive_json()["type"] == "player_joined"
 
             _send(host, "start_game", {})
@@ -130,11 +131,11 @@ def test_pick_word_errors_for_non_drawer_bad_index_and_wrong_phase(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        host.receive_json()
+        receive_join_snapshot(host)
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
         ) as second:
-            second.receive_json()
+            receive_join_snapshot(second)
             host.receive_json()
             _send(host, "start_game", {})
             host.receive_json()
@@ -177,11 +178,11 @@ def test_correct_guess_updates_both_scores_ends_turn_and_hides_word(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        assert host.receive_json()["type"] == "room_state"
+        receive_join_snapshot(host)
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
         ) as second:
-            assert second.receive_json()["type"] == "room_state"
+            receive_join_snapshot(second)
             assert host.receive_json()["type"] == "player_joined"
 
             _send(
@@ -305,16 +306,16 @@ def test_send_message_routes_by_phase_and_role_and_validates(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        assert host.receive_json()["type"] == "room_state"
+        receive_join_snapshot(host)
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
         ) as second:
-            assert second.receive_json()["type"] == "room_state"
+            receive_join_snapshot(second)
             assert host.receive_json()["type"] == "player_joined"
             with client.websocket_connect(
                 f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-3", "Third")
             ) as third:
-                assert third.receive_json()["type"] == "room_state"
+                receive_join_snapshot(third)
                 assert host.receive_json()["type"] == "player_joined"
                 assert second.receive_json()["type"] == "player_joined"
 
@@ -460,16 +461,16 @@ def test_close_guess_is_sender_only_and_secret_word_never_leaks(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        assert host.receive_json()["type"] == "room_state"
+        receive_join_snapshot(host)
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
         ) as second:
-            assert second.receive_json()["type"] == "room_state"
+            receive_join_snapshot(second)
             assert host.receive_json()["type"] == "player_joined"
             with client.websocket_connect(
                 f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-3", "Third")
             ) as third:
-                assert third.receive_json()["type"] == "room_state"
+                receive_join_snapshot(third)
                 assert host.receive_json()["type"] == "player_joined"
                 assert second.receive_json()["type"] == "player_joined"
 
@@ -569,11 +570,11 @@ def test_late_joiner_gets_filtered_chat_history(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        host.receive_json()
+        receive_join_snapshot(host)
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
         ) as second:
-            second.receive_json()
+            receive_join_snapshot(second)
             host.receive_json()
             _send(
                 host,
@@ -607,7 +608,7 @@ def test_late_joiner_gets_filtered_chat_history(
             with client.websocket_connect(
                 f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-3", "Late")
             ) as late:
-                state = late.receive_json()
+                state = receive_join_snapshot(late)
                 assert state["type"] == "room_state"
                 history = state["payload"]["chat_history"]
                 assert [(m["text"], m["channel"]) for m in history] == [
@@ -627,14 +628,14 @@ def test_chat_rate_limit_strikes_mute_and_profanity_masking(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Shit Head")
     ) as host:
-        state = host.receive_json()
+        state = receive_join_snapshot(host)
         assert state["type"] == "room_state"
         assert state["payload"]["players"][0]["nickname"] == "**** Head"
 
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Shit Head")
         ) as second:
-            second_state = second.receive_json()
+            second_state = receive_join_snapshot(second)
             assert second_state["payload"]["players"][1]["nickname"] == (
                 "**** Head (2)"
             )
@@ -698,11 +699,11 @@ def test_hint_updates_reach_guessers_only_and_late_joiner_gets_pattern(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        assert host.receive_json()["type"] == "room_state"
+        receive_join_snapshot(host)
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
         ) as second:
-            assert second.receive_json()["type"] == "room_state"
+            receive_join_snapshot(second)
             assert host.receive_json()["type"] == "player_joined"
 
             _send(
@@ -755,7 +756,7 @@ def test_hint_updates_reach_guessers_only_and_late_joiner_gets_pattern(
             with client.websocket_connect(
                 f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-3", "Late")
             ) as late:
-                late_state = late.receive_json()
+                late_state = receive_join_snapshot(late)
                 assert late_state["type"] == "room_state"
                 payload = late_state["payload"]
                 assert payload["you"] == "sid-3"
@@ -784,12 +785,12 @@ def test_full_game_end_to_end_scores_game_end_lobby_and_settings_lock(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        assert host.receive_json()["type"] == "room_state"
+        receive_join_snapshot(host)
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
         ) as second:
             sockets = {"sid-1": host, "sid-2": second}
-            assert second.receive_json()["type"] == "room_state"
+            receive_join_snapshot(second)
             assert host.receive_json()["type"] == "player_joined"
 
             _send(host, "update_settings", {"rounds": 2})
@@ -962,16 +963,16 @@ def test_thumbs_up_only_in_turn_end_once_per_player_and_broadcasts_count(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        assert host.receive_json()["type"] == "room_state"
+        receive_join_snapshot(host)
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
         ) as second:
-            assert second.receive_json()["type"] == "room_state"
+            receive_join_snapshot(second)
             assert host.receive_json()["type"] == "player_joined"
             with client.websocket_connect(
                 f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-3", "Third")
             ) as third:
-                assert third.receive_json()["type"] == "room_state"
+                receive_join_snapshot(third)
                 assert host.receive_json()["type"] == "player_joined"
                 assert second.receive_json()["type"] == "player_joined"
 
@@ -1052,10 +1053,10 @@ def test_host_leaving_during_game_broadcasts_player_left_host_changed_and_game_e
     )
     host = host_cm.__enter__()
     try:
-        host.receive_json()
+        receive_join_snapshot(host)
         second = second_cm.__enter__()
         try:
-            second.receive_json()
+            receive_join_snapshot(second)
             host.receive_json()
             _send(host, "start_game", {})
             host.receive_json()
@@ -1101,11 +1102,11 @@ def test_kick_during_game_emits_game_ended_after_kick_ack(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        host.receive_json()
+        receive_join_snapshot(host)
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
         ) as second:
-            second.receive_json()
+            receive_join_snapshot(second)
             host.receive_json()
             _send(host, "start_game", {})
             host.receive_json()

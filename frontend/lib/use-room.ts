@@ -8,6 +8,10 @@ import type {
   SettingsPatch,
 } from "@/lib/messages";
 import { SETTINGS_ERROR_CODES } from "@/lib/settings";
+import {
+  useCanvasSync,
+  type CanvasController,
+} from "@/lib/canvas/use-canvas-sync";
 import { CHAT_ERROR_CODES, useChat, type ChatState } from "@/lib/use-chat";
 import { useGame, type GameState } from "@/lib/use-game";
 import { connect, type RoomSocket } from "@/lib/ws";
@@ -19,6 +23,7 @@ export interface RoomConnectionState {
   room: RoomStatePayload | null;
   game: GameState;
   chat: ChatState;
+  canvas: CanvasController;
   closeCode: number | null;
   closeReason: string | null;
   updateSettings: (patch: SettingsPatch) => Promise<void>;
@@ -76,6 +81,13 @@ export function useRoom(code: string | null): RoomConnectionState {
   const pendingActionsRef = useRef<PendingAction[]>([]);
   const { game, dispatch: dispatchGame } = useGame();
   const { chat, dispatch: dispatchChat } = useChat();
+
+  const sendClientMessage = useCallback((message: ClientMessage): boolean => {
+    const socket = socketRef.current;
+    return socket !== null && socket.send(message);
+  }, []);
+  const canvas = useCanvasSync({ send: sendClientMessage });
+  const bindCanvas = canvas.bind;
 
   const rejectAllPending = useCallback(() => {
     const pending = pendingActionsRef.current.splice(0);
@@ -198,6 +210,7 @@ export function useRoom(code: string | null): RoomConnectionState {
     let active = true;
     const socket = connect(code);
     socketRef.current = socket;
+    const unbindCanvas = bindCanvas(socket);
     const apply = (updater: (current: InternalState) => InternalState) => {
       if (!active) {
         return;
@@ -398,6 +411,7 @@ export function useRoom(code: string | null): RoomConnectionState {
 
     return () => {
       active = false;
+      unbindCanvas();
       offOpen();
       offClose();
       offError();
@@ -427,7 +441,7 @@ export function useRoom(code: string | null): RoomConnectionState {
       rejectAllPending();
       socket.close();
     };
-  }, [code, rejectAllPending, dispatchGame, dispatchChat]);
+  }, [code, rejectAllPending, dispatchGame, dispatchChat, bindCanvas]);
 
   if (code === null || state.code !== code) {
     return {
@@ -435,6 +449,7 @@ export function useRoom(code: string | null): RoomConnectionState {
       room: null,
       game,
       chat,
+      canvas,
       closeCode: null,
       closeReason: null,
       updateSettings,
@@ -451,6 +466,7 @@ export function useRoom(code: string | null): RoomConnectionState {
     room: state.room,
     game,
     chat,
+    canvas,
     closeCode: state.closeCode,
     closeReason: state.closeReason,
     updateSettings,

@@ -9,6 +9,13 @@ WINDOW_SECONDS = 5.0
 MAX_STRIKES = 3
 MUTE_SECONDS = 10.0
 
+STROKE_POINTS_PER_SECOND = 30.0
+STROKE_POINTS_BURST = 60.0
+DRAWING_INTENTS_PER_SECOND = 20.0
+DRAWING_INTENTS_BURST = 40.0
+REQUEST_CANVAS_PER_SECOND = 0.5
+REQUEST_CANVAS_BURST = 1.0
+
 
 def _to_ms(value: datetime) -> int:
     return int(value.timestamp() * 1000)
@@ -20,6 +27,31 @@ class ChatDecision:
     server_now_ms: int
     until_ms: int = 0
     mute_started: bool = False
+
+
+class TokenBucket:
+    """Simple token bucket with an injected monotonic clock.
+
+    One instance belongs to one WebSocket connection so limits reset naturally
+    when a socket reconnects.
+    """
+
+    def __init__(self, rate: float, burst: float, clock: Callable[[], float]) -> None:
+        self._rate = rate
+        self._burst = burst
+        self._clock = clock
+        self._tokens = burst
+        self._last = clock()
+
+    def consume(self, amount: float = 1.0) -> bool:
+        now = self._clock()
+        elapsed = max(0.0, now - self._last)
+        self._tokens = min(self._burst, self._tokens + elapsed * self._rate)
+        self._last = now
+        if self._tokens < amount:
+            return False
+        self._tokens -= amount
+        return True
 
 
 class ChatLimiter:

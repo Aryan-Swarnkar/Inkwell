@@ -6,6 +6,9 @@ import {
   type ServerPayloadMap,
 } from "@/lib/messages";
 
+// Server close codes are mirrored in lib/messages.ts. In particular, close
+// code 4008 (slow_consumer) means this connection's outbound frame queue
+// overflowed or its socket stalled; the server closes only the slow client.
 const DEFAULT_WS_URL = "ws://localhost:8000";
 
 export interface RoomSocketClose {
@@ -53,6 +56,12 @@ function createHandlerMap(): HandlerMap {
     muted: new Set(),
     thumbs_update: new Set(),
     game_ended: new Set(),
+    canvas_stroke_started: new Set(),
+    canvas_stroke_points: new Set(),
+    canvas_stroke_ended: new Set(),
+    canvas_op_applied: new Set(),
+    canvas_undone: new Set(),
+    canvas_state: new Set(),
   };
 }
 
@@ -268,6 +277,48 @@ export function connect(code: string): RoomSocket {
       case "game_ended": {
         const payload = message.payload;
         for (const handler of [...handlers.game_ended]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "canvas_stroke_started": {
+        const payload = message.payload;
+        for (const handler of [...handlers.canvas_stroke_started]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "canvas_stroke_points": {
+        const payload = message.payload;
+        for (const handler of [...handlers.canvas_stroke_points]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "canvas_stroke_ended": {
+        const payload = message.payload;
+        for (const handler of [...handlers.canvas_stroke_ended]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "canvas_op_applied": {
+        const payload = message.payload;
+        for (const handler of [...handlers.canvas_op_applied]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "canvas_undone": {
+        const payload = message.payload;
+        for (const handler of [...handlers.canvas_undone]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "canvas_state": {
+        const payload = message.payload;
+        for (const handler of [...handlers.canvas_state]) {
           handler(payload);
         }
         break;

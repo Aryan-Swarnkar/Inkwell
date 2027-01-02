@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 
 import { DrawingCanvas } from "@/components/canvas/drawing-canvas";
 import { ToolBar } from "@/components/canvas/tool-bar";
 import { CanvasSheet } from "@/components/game/canvas-sheet";
 import { useCanvasOperations } from "@/lib/canvas/use-canvas-operations";
+import type { CanvasController } from "@/lib/canvas/use-canvas-sync";
 import {
   useToolState,
   type Tool,
@@ -14,6 +15,8 @@ import {
 export interface DrawingRoundProps {
   readOnly: boolean;
   ariaLabel: string;
+  canvas?: CanvasController;
+  overlay?: ReactNode;
 }
 
 const TOOL_SHORTCUTS: Record<string, Tool> = {
@@ -36,8 +39,18 @@ function isTypingTarget(target: EventTarget | null): boolean {
   return tagName === "INPUT" || tagName === "TEXTAREA" || tagName === "SELECT";
 }
 
-export function DrawingRound({ readOnly, ariaLabel }: DrawingRoundProps) {
-  const { ops, limitReached, commit, undo, clear } = useCanvasOperations();
+export function DrawingRound({
+  readOnly,
+  ariaLabel,
+  canvas,
+  overlay,
+}: DrawingRoundProps) {
+  const local = useCanvasOperations();
+  const ops = canvas?.ops ?? local.ops;
+  const limitReached = canvas?.limitReached ?? local.limitReached;
+  const commit = canvas?.commit ?? local.commit;
+  const undo = canvas?.undo ?? local.undo;
+  const clear = canvas?.clear ?? local.clear;
   const { tool, ink, size, setTool, setInk, setSize, stepSize } =
     useToolState();
 
@@ -100,7 +113,16 @@ export function DrawingRound({ readOnly, ariaLabel }: DrawingRoundProps) {
           readOnly={readOnly}
           ariaLabel={ariaLabel}
           onCommit={commit}
+          onStrokeStart={canvas?.startStroke}
+          onStrokePoints={canvas?.addStrokePoints}
+          onStrokeEnd={canvas?.endStroke}
+          activeStroke={canvas?.activeStroke ?? null}
         />
+        {overlay ? (
+          <div className="absolute inset-0 flex items-center justify-center overflow-hidden bg-paper/90 p-4 sm:p-6">
+            {overlay}
+          </div>
+        ) : null}
       </CanvasSheet>
 
       {readOnly ? (

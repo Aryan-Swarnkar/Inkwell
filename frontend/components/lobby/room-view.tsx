@@ -18,6 +18,7 @@ export function RoomView({ code }: { code: string }) {
     room,
     game,
     chat,
+    canvas,
     closeCode,
     updateSettings,
     kickPlayer,
@@ -50,6 +51,7 @@ export function RoomView({ code }: { code: string }) {
         room={room}
         game={game}
         chat={chat}
+        canvas={canvas}
         onPickWord={pickWord}
         onSendMessage={sendMessage}
         onThumbsUp={sendThumbsUp}

@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { MAX_OPERATIONS } from "./constants";
+import {
+  MAX_OPERATIONS,
+  MAX_POINTS_PER_STROKE,
+  MAX_TOTAL_POINTS,
+} from "./constants";
 import type { Operation } from "./operations";
 import {
   initialOperationsState,
@@ -100,5 +104,158 @@ describe("operationsReducer", () => {
     expect(reset).toEqual(initialOperationsState);
     expect(reset.ops).toEqual([]);
     expect(reset.limitReached).toBe(false);
+  });
+
+  it("tracks total points and undoes them with the operation", () => {
+    const stroke: Operation = {
+      kind: "stroke",
+      ink: 0,
+      size: 8,
+      points: [
+        { x: 1, y: 1 },
+        { x: 2, y: 2 },
+      ],
+    };
+    const committed = operationsReducer(initialOperationsState, {
+      type: "commit",
+      operation: stroke,
+    });
+    expect(committed.totalPoints).toBe(2);
+
+    const undone = operationsReducer(committed, { type: "undo" });
+    expect(undone.totalPoints).toBe(0);
+  });
+
+  it("clamps stroke points to the per-stroke cap", () => {
+    const oversized: Operation = {
+      kind: "stroke",
+      ink: 0,
+      size: 8,
+      points: Array.from({ length: MAX_POINTS_PER_STROKE + 5 }, () => ({
+        x: 1,
+        y: 1,
+      })),
+    };
+    const state = operationsReducer(initialOperationsState, {
+      type: "commit",
+      operation: oversized,
+    });
+    expect(state.ops).toHaveLength(1);
+    expect(state.totalPoints).toBe(MAX_POINTS_PER_STROKE);
+    const committed = state.ops[0];
+    expect(committed.kind).toBe("stroke");
+    if (committed.kind === "stroke") {
+      expect(committed.points).toHaveLength(MAX_POINTS_PER_STROKE);
+    }
+  });
+
+  it("refuses operations once the total point cap is reached", () => {
+    const huge: Operation = {
+      kind: "stroke",
+      ink: 0,
+      size: 8,
+      points: Array.from({ length: MAX_POINTS_PER_STROKE }, () => ({
+        x: 1,
+        y: 1,
+      })),
+    };
+    let state = initialOperationsState;
+    while (state.totalPoints < MAX_TOTAL_POINTS) {
+      state = operationsReducer(state, { type: "commit", operation: huge });
+    }
+    expect(state.totalPoints).toBe(MAX_TOTAL_POINTS);
+    expect(state.limitReached).toBe(false);
+
+    const refused = operationsReducer(state, {
+      type: "commit",
+      operation: DOT,
+    });
+    expect(refused.ops).toBe(state.ops);
+    expect(refused.limitReached).toBe(true);
+
+    const refusedClear = operationsReducer(state, { type: "clear" });
+    expect(refusedClear.ops).toBe(state.ops);
+    expect(refusedClear.limitReached).toBe(true);
+
+    const undone = operationsReducer(state, { type: "undo" });
+    expect(undone.totalPoints).toBe(MAX_TOTAL_POINTS - MAX_POINTS_PER_STROKE);
+    expect(undone.limitReached).toBe(false);
+    const acceptedAgain = operationsReducer(undone, {
+      type: "commit",
+      operation: DOT,
+    });
+    expect(acceptedAgain.ops).toHaveLength(undone.ops.length + 1);
+    expect(acceptedAgain.limitReached).toBe(false);
+  });
+
+  it("truncates a stroke that would cross the total point cap", () => {
+    function points(count: number) {
+      return Array.from({ length: count }, () => ({ x: 1, y: 1 }));
+    }
+    let state = initialOperationsState;
+    for (let index = 0; index < 9; index += 1) {
+      state = operationsReducer(state, {
+        type: "commit",
+        operation: {
+          kind: "stroke",
+          ink: 0,
+          size: 8,
+          points: points(MAX_POINTS_PER_STROKE),
+        },
+      });
+    }
+    state = operationsReducer(state, {
+      type: "commit",
+      operation: {
+        kind: "stroke",
+        ink: 0,
+        size: 8,
+        points: points(MAX_POINTS_PER_STROKE - 1),
+      },
+    });
+    expect(state.totalPoints).toBe(MAX_TOTAL_POINTS - 1);
+
+    const crossing = operationsReducer(state, {
+      type: "commit",
+      operation: {
+        kind: "stroke",
+        ink: 0,
+        size: 8,
+        points: [
+          { x: 1, y: 1 },
+          { x: 2, y: 2 },
+          { x: 3, y: 3 },
+        ],
+      },
+    });
+    expect(crossing.totalPoints).toBe(MAX_TOTAL_POINTS);
+    const last = crossing.ops[crossing.ops.length - 1];
+    expect(last.kind).toBe("stroke");
+    if (last.kind === "stroke") {
+      expect(last.points).toHaveLength(1);
+    }
+  });
+
+  it("replaces the list from a canvas_state snapshot and recomputes points", () => {
+    const snapshot: Operation[] = [
+      { kind: "clear" },
+      {
+        kind: "stroke",
+        ink: 1,
+        size: 8,
+        points: [
+          { x: 1, y: 1 },
+          { x: 2, y: 2 },
+          { x: 3, y: 3 },
+        ],
+      },
+    ];
+    const replaced = operationsReducer(commitDots(5), {
+      type: "replace",
+      operations: snapshot,
+    });
+    expect(replaced.ops).toEqual(snapshot);
+    expect(replaced.totalPoints).toBe(3);
+    expect(replaced.limitReached).toBe(false);
   });
 });

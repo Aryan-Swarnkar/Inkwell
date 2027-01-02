@@ -59,3 +59,28 @@ class MessageTooLongError(GameRuleError):
         self, message: str = "Messages can be 100 characters at most."
     ) -> None:
         super().__init__(message)
+
+
+class CanvasFullError(GameRuleError):
+    code = "canvas_full"
+
+    def __init__(
+        self, message: str = "This drawing has reached the limit for the turn."
+    ) -> None:
+        super().__init__(message)
+
+
+class NoActiveStrokeError(GameRuleError):
+    code = "no_active_stroke"
+
+    def __init__(self, message: str = "There is no active stroke.") -> None:
+        super().__init__(message)
+
+
+class StrokeInProgressError(GameRuleError):
+    code = "stroke_in_progress"
+
+    def __init__(
+        self, message: str = "Finish the current stroke before doing that."
+    ) -> None:
+        super().__init__(message)

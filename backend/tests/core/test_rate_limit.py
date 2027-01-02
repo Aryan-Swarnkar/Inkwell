@@ -1,11 +1,18 @@
 from datetime import UTC, datetime, timedelta
 
 from app.core.rate_limit import (
+    DRAWING_INTENTS_BURST,
+    DRAWING_INTENTS_PER_SECOND,
     MAX_MESSAGES,
     MAX_STRIKES,
     MUTE_SECONDS,
+    REQUEST_CANVAS_BURST,
+    REQUEST_CANVAS_PER_SECOND,
+    STROKE_POINTS_BURST,
+    STROKE_POINTS_PER_SECOND,
     WINDOW_SECONDS,
     ChatLimiter,
+    TokenBucket,
 )
 
 BASE = datetime(2026, 1, 1, tzinfo=UTC)
@@ -122,3 +129,52 @@ def test_limiters_are_independent_per_instance() -> None:
 
     assert first.check().kind == "rate_limited"
     assert second.check().kind == "allowed"
+
+
+class _ScalarClock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def test_token_bucket_consumes_burst_then_refills_and_clamps() -> None:
+    clock = _ScalarClock()
+    bucket = TokenBucket(2.0, 3.0, clock)
+
+    assert [bucket.consume() for _ in range(3)] == [True, True, True]
+    assert bucket.consume() is False
+
+    clock.advance(0.5)
+    assert bucket.consume() is True
+    assert bucket.consume() is False
+
+    clock.advance(10.0)
+    assert bucket.consume() is True
+    assert bucket.consume() is True
+    assert bucket.consume() is True
+    assert bucket.consume() is False
+
+
+def test_token_bucket_supports_fractional_amounts() -> None:
+    clock = _ScalarClock()
+    bucket = TokenBucket(1.0, 1.0, clock)
+
+    assert bucket.consume(0.5) is True
+    assert bucket.consume(0.5) is True
+    assert bucket.consume(0.5) is False
+    clock.advance(1.0)
+    assert bucket.consume(0.5) is True
+
+
+def test_canvas_rate_limit_constants_match_spec() -> None:
+    assert STROKE_POINTS_PER_SECOND == 30.0
+    assert STROKE_POINTS_BURST == 60.0
+    assert DRAWING_INTENTS_PER_SECOND == 20.0
+    assert DRAWING_INTENTS_BURST == 40.0
+    assert REQUEST_CANVAS_PER_SECOND == 0.5
+    assert REQUEST_CANVAS_BURST == 1.0

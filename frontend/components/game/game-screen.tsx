@@ -9,6 +9,7 @@ import { Podium } from "@/components/game/podium";
 import { TopBar } from "@/components/game/top-bar";
 import { TurnEndOverlay } from "@/components/game/turn-end-overlay";
 import { WordChoice } from "@/components/game/word-choice";
+import type { CanvasController } from "@/lib/canvas/use-canvas-sync";
 import type { RoomPhase, RoomStatePayload } from "@/lib/messages";
 import type { ChatState } from "@/lib/use-chat";
 import { useRemainingMs } from "@/lib/use-countdown";
@@ -18,6 +19,7 @@ export interface GameScreenProps {
   room: RoomStatePayload;
   game: GameState;
   chat: ChatState;
+  canvas: CanvasController;
   onPickWord: (index: number) => void;
   onSendMessage: (text: string) => boolean;
   onThumbsUp: () => void;
@@ -72,6 +74,7 @@ export function GameScreen({
   room,
   game,
   chat,
+  canvas,
   onPickWord,
   onSendMessage,
   onThumbsUp,
@@ -141,11 +144,30 @@ export function GameScreen({
 
           {game.phase === "game_end" && game.ranking !== null ? (
             <Podium ranking={game.ranking} remainingMs={remainingMs} />
-          ) : game.phase === "drawing" ? (
+          ) : game.phase === "drawing" || game.phase === "turn_end" ? (
             <DrawingRound
               key={game.turnKey ?? "drawing"}
-              readOnly={!isDrawer}
+              readOnly={game.phase !== "drawing" || !isDrawer}
               ariaLabel={`Drawing canvas. ${announcement}`}
+              canvas={canvas}
+              overlay={
+                game.phase === "turn_end" ? (
+                  game.turnResult !== null ? (
+                    <TurnEndOverlay
+                      turnResult={game.turnResult}
+                      players={room.players}
+                      isDrawer={isDrawer}
+                      thumbsCount={game.thumbsCount}
+                      thumbsVoted={game.thumbsVoted}
+                      onThumbsUp={onThumbsUp}
+                    />
+                  ) : (
+                    <p className="text-sm text-muted-foreground">
+                      Next turn coming up.
+                    </p>
+                  )
+                ) : undefined
+              }
             />
           ) : (
             <CanvasSheet ariaLabel={`Drawing canvas. ${announcement}`}>
@@ -158,28 +180,13 @@ export function GameScreen({
                   onPick={onPickWord}
                 />
               ) : null}
-              {game.phase === "turn_end" && game.turnResult !== null ? (
-                <TurnEndOverlay
-                  turnResult={game.turnResult}
-                  players={room.players}
-                  isDrawer={isDrawer}
-                  thumbsCount={game.thumbsCount}
-                  thumbsVoted={game.thumbsVoted}
-                  onThumbsUp={onThumbsUp}
-                />
-              ) : null}
-              {game.phase === "turn_end" && game.turnResult === null ? (
-                <p className="text-sm text-muted-foreground">
-                  Next turn coming up.
-                </p>
-              ) : null}
               {game.phase === "game_end" ? (
                 <p className="text-sm text-muted-foreground">Game ended.</p>
               ) : null}
             </CanvasSheet>
           )}
 
-          {game.phase !== "drawing" ? (
+          {game.phase !== "drawing" && game.phase !== "turn_end" ? (
             <div aria-hidden="true" className="h-12 shrink-0" />
           ) : null}
         </section>
