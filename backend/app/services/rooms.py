@@ -1,19 +1,17 @@
 import asyncio
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from fastapi import Request
 
 from app.core.auth import Identity
 from app.core.config import Settings
 from app.core.errors import RoomFullError, RoomNotFoundError, RoomsFullError
-from app.game.lobby import (
-    GameNotAvailableError,
-    KickedFromRoomError,
-    kick_player,
-    validate_start_game,
-)
+from app.core.profanity import censor
+from app.game.events import Event
+from app.game.lobby import KickedFromRoomError, kick_player
 from app.game.models import Player, Room
 from app.game.rooms import (
     add_player,
@@ -28,8 +26,12 @@ from app.game.settings import (
     SettingsLockedError,
     validate_settings_patch,
 )
-from app.schemas.ws import PlayerPayload, RoomSettingsPayload, RoomStatePayload
+from app.schemas.ws import PlayerPayload, RoomStatePayload
+from app.services.snapshots import build_room_state, player_payload
 from app.store.base import RoomStore
+
+if TYPE_CHECKING:
+    from app.services.game import GameService
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,31 +50,21 @@ class JoinOutcome:
 @dataclass(frozen=True, slots=True)
 class LeaveOutcome:
     new_host_sid: str | None
-
-
-def _player_payload(player: Player) -> PlayerPayload:
-    return PlayerPayload(
-        sid=player.sid,
-        nickname=player.nickname,
-        score=player.score,
-        connected=player.connected,
-    )
-
-
-def _settings_payload(settings: RoomSettings) -> RoomSettingsPayload:
-    return RoomSettingsPayload(
-        max_players=settings.max_players,
-        rounds=settings.rounds,
-        draw_time=settings.draw_time,
-    )
+    game_events: list[Event] = field(default_factory=list)
 
 
 class RoomsService:
     """Coordinates live room lifecycle through the RoomStore."""
 
-    def __init__(self, store: RoomStore, settings: Settings) -> None:
+    def __init__(
+        self,
+        store: RoomStore,
+        settings: Settings,
+        game: "GameService | None" = None,
+    ) -> None:
         self._store = store
         self._settings = settings
+        self._game = game
         # Serializes the live-room cap and code uniqueness across creates.
         self._create_lock = asyncio.Lock()
 
@@ -126,39 +118,36 @@ class RoomsService:
 
                 existing = room.players.get(identity.sid)
                 joined_player: PlayerPayload | None = None
+                now = datetime.now(UTC)
                 if existing is None:
                     if len(room.players) >= room.settings.max_players:
                         raise RoomFullError()
-                    if not room.players and not room.host_sid:
-                        room.host_sid = identity.sid
+                    if not room.players:
+                        if room.host_sid == "":
+                            room.host_sid = identity.sid
+                        if self._game is not None and room.phase != "lobby":
+                            self._game.on_room_empty_locked(room)
                     player = add_player(
                         room,
                         Player(
                             sid=identity.sid,
-                            nickname=identity.nickname,
-                            joined_at=datetime.now(UTC),
+                            # Censor before add_player adds any duplicate suffix,
+                            # so " (2)" is appended after masking.
+                            nickname=censor(identity.nickname),
+                            joined_at=now,
                             account_id=identity.account_id,
                             connected=True,
                         ),
                     )
-                    joined_player = _player_payload(player)
+                    if self._game is not None:
+                        self._game.on_player_joined_locked(room, player)
+                    joined_player = player_payload(player)
                 else:
                     existing.connected = True
                     existing.account_id = identity.account_id
-                    player = existing
 
                 await self._store.cancel_delete(normalized)
-                room_state = RoomStatePayload(
-                    code=room.code,
-                    host_sid=room.host_sid,
-                    phase=room.phase,
-                    max_players=room.settings.max_players,
-                    settings=_settings_payload(room.settings),
-                    players=[
-                        _player_payload(member) for member in room.players.values()
-                    ],
-                    you=identity.sid,
-                )
+                room_state = build_room_state(room, identity.sid, now)
                 return JoinOutcome(
                     room_state=room_state,
                     joined_player=joined_player,
@@ -186,11 +175,20 @@ class RoomsService:
                         room.host_sid = promoted
                         new_host_sid = promoted
 
+                game_events: list[Event] = []
+                if self._game is not None:
+                    game_events = self._game.on_player_left_locked(room, sid)
                 if not room.players:
+                    if self._game is not None:
+                        self._game.on_room_empty_locked(room)
+                        await self._game.close_room(normalized)
                     await self._store.schedule_delete(
                         normalized, self._settings.room_empty_delete_seconds
                     )
-                return LeaveOutcome(new_host_sid=new_host_sid)
+                return LeaveOutcome(
+                    new_host_sid=new_host_sid,
+                    game_events=game_events,
+                )
         except KeyError:
             return None
 
@@ -219,7 +217,9 @@ class RoomsService:
         except KeyError as exc:
             raise RoomNotFoundError() from exc
 
-    async def kick_player(self, code: str, actor_sid: str, target_sid: str) -> None:
+    async def kick_player(
+        self, code: str, actor_sid: str, target_sid: str
+    ) -> list[Event]:
         normalized = normalize_code(code)
         try:
             async with self._store.lock(normalized):
@@ -227,18 +227,9 @@ class RoomsService:
                 if room is None:
                     raise RoomNotFoundError()
                 kick_player(room, actor_sid, target_sid)
-        except KeyError as exc:
-            raise RoomNotFoundError() from exc
-
-    async def start_game(self, code: str, actor_sid: str) -> None:
-        normalized = normalize_code(code)
-        try:
-            async with self._store.lock(normalized):
-                room = await self._store.get(normalized)
-                if room is None:
-                    raise RoomNotFoundError()
-                validate_start_game(room, actor_sid)
-                raise GameNotAvailableError()
+                if self._game is not None:
+                    return self._game.on_player_left_locked(room, target_sid)
+                return []
         except KeyError as exc:
             raise RoomNotFoundError() from exc
 

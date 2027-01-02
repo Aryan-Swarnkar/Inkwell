@@ -1,0 +1,9 @@
+# Extra words censored on top of better-profanity's default list.
+# One lowercase word per line.
+asshat
+bollocks
+butthead
+dipshit
+fuckboy
+numpty
+shitpost

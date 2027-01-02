@@ -10,6 +10,7 @@ from app.core.session import SESSION_COOKIE_NAME, create_session_token
 from app.game.models import Room
 from app.ws.close_codes import WS_CLOSE_KICKED
 from tests.conftest import TEST_SESSION_SECRET
+from tests.ws.helpers import receive_join_snapshot
 
 ROOM_CODE = "ABC234"
 TEST_ORIGIN = "http://localhost:3000"
@@ -59,16 +60,16 @@ def test_host_kick_closes_target_4004_broadcasts_and_blocks_rejoin(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        assert host.receive_json()["type"] == "room_state"
+        receive_join_snapshot(host)
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
         ) as second:
-            assert second.receive_json()["type"] == "room_state"
+            receive_join_snapshot(second)
             assert host.receive_json()["payload"]["sid"] == "sid-2"
             with client.websocket_connect(
                 f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-3", "Third")
             ) as third:
-                assert third.receive_json()["type"] == "room_state"
+                receive_join_snapshot(third)
                 assert host.receive_json()["payload"]["sid"] == "sid-3"
                 assert second.receive_json()["payload"]["sid"] == "sid-3"
 
@@ -80,13 +81,20 @@ def test_host_kick_closes_target_4004_broadcasts_and_blocks_rejoin(
                 }
                 assert host.receive_json() == expected_left
                 assert third.receive_json() == expected_left
+                assert host.receive_json() == {
+                    "type": "player_kicked",
+                    "payload": {"sid": "sid-2"},
+                }
                 with pytest.raises(WebSocketDisconnect) as exc_info:
                     second.receive_json()
                 assert exc_info.value.code == WS_CLOSE_KICKED
 
-                # The kicked socket's cleanup must not emit another player_left.
+                # The kicked socket's cleanup must not emit another player_left,
+                # and only the acting host receives the kicked acknowledgement.
                 _send(host, "hello", {})
                 assert host.receive_json()["type"] == "hello_ok"
+                _send(third, "hello", {})
+                assert third.receive_json()["type"] == "hello_ok"
 
                 room = _get_room(client, app)
                 assert list(room.players) == ["sid-1", "sid-3"]
@@ -105,6 +113,40 @@ def test_host_kick_closes_target_4004_broadcasts_and_blocks_rejoin(
                 assert list(_get_room(client, app).players) == ["sid-1", "sid-3"]
 
 
+def test_kick_after_natural_leave_returns_player_not_found_only_to_sender(
+    app: FastAPI, client: TestClient
+) -> None:
+    _insert_room(client, app)
+
+    with client.websocket_connect(
+        f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
+    ) as host:
+        receive_join_snapshot(host)
+        with client.websocket_connect(
+            f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
+        ) as second:
+            receive_join_snapshot(second)
+            assert host.receive_json()["payload"]["sid"] == "sid-2"
+
+        # Natural departure updates the roster before the host's kick arrives.
+        assert host.receive_json() == {
+            "type": "player_left",
+            "payload": {"sid": "sid-2"},
+        }
+        _send(host, "kick_player", {"sid": "sid-2"})
+
+        error = host.receive_json()
+        assert error["type"] == "error"
+        assert error["payload"]["code"] == "player_not_found"
+
+        # No kick acknowledgement follows, and the departed session is not banned.
+        _send(host, "hello", {})
+        assert host.receive_json()["type"] == "hello_ok"
+        room = _get_room(client, app)
+        assert list(room.players) == ["sid-1"]
+        assert room.kicked_sids == set()
+
+
 def test_non_host_kick_returns_not_host_only_to_sender(
     app: FastAPI, client: TestClient
 ) -> None:
@@ -113,11 +155,11 @@ def test_non_host_kick_returns_not_host_only_to_sender(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        host.receive_json()
+        receive_join_snapshot(host)
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
         ) as second:
-            second.receive_json()
+            receive_join_snapshot(second)
             host.receive_json()
 
             _send(second, "kick_player", {"sid": "sid-1"})
@@ -139,11 +181,11 @@ def test_kick_self_and_unknown_target_errors(app: FastAPI, client: TestClient) -
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        host.receive_json()
+        receive_join_snapshot(host)
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
         ) as second:
-            second.receive_json()
+            receive_join_snapshot(second)
             host.receive_json()
 
             _send(host, "kick_player", {"sid": "sid-1"})
@@ -164,7 +206,7 @@ def test_kick_self_and_unknown_target_errors(app: FastAPI, client: TestClient) -
             assert host.receive_json()["type"] == "hello_ok"
 
 
-def test_start_game_validates_then_returns_game_not_available(
+def test_start_game_validates_host_count_and_wrong_phase(
     app: FastAPI, client: TestClient
 ) -> None:
     _insert_room(client, app)
@@ -172,7 +214,7 @@ def test_start_game_validates_then_returns_game_not_available(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        host.receive_json()
+        receive_join_snapshot(host)
 
         _send(host, "start_game", {})
         error = host.receive_json()
@@ -182,7 +224,7 @@ def test_start_game_validates_then_returns_game_not_available(
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
         ) as second:
-            second.receive_json()
+            receive_join_snapshot(second)
             host.receive_json()
 
             _send(second, "start_game", {})
@@ -191,10 +233,22 @@ def test_start_game_validates_then_returns_game_not_available(
             assert non_host_error["payload"]["code"] == "not_host"
 
             _send(host, "start_game", {})
-            stub_error = host.receive_json()
-            assert stub_error["type"] == "error"
-            assert stub_error["payload"]["code"] == "game_not_available"
-            assert _get_room(client, app).phase == "lobby"
+            assert host.receive_json()["type"] == "game_started"
+            assert second.receive_json()["type"] == "game_started"
+            host_choosing = host.receive_json()
+            second_choosing = second.receive_json()
+            assert host_choosing["type"] == "room_state"
+            assert host_choosing["payload"]["phase"] == "choosing_word"
+            assert second_choosing["type"] == "room_state"
+            assert second_choosing["payload"]["phase"] == "choosing_word"
+            assert second_choosing["payload"]["choices"] is None
+            assert host.receive_json()["type"] == "choose_word"
+            assert _get_room(client, app).phase == "choosing_word"
+
+            _send(host, "start_game", {})
+            wrong_phase = host.receive_json()
+            assert wrong_phase["type"] == "error"
+            assert wrong_phase["payload"]["code"] == "wrong_phase"
 
 
 def test_invalid_kick_and_start_payloads_return_invalid_message(
@@ -205,7 +259,7 @@ def test_invalid_kick_and_start_payloads_return_invalid_message(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        host.receive_json()
+        receive_join_snapshot(host)
 
         _send(host, "kick_player", {})
         missing_sid = host.receive_json()

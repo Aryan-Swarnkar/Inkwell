@@ -14,6 +14,7 @@ from app.game.settings import RoomSettings
 from app.main import create_app
 from app.ws.close_codes import WS_CLOSE_REPLACED, WS_CLOSE_ROOM_FULL
 from tests.conftest import TEST_SESSION_SECRET
+from tests.ws.helpers import assert_lobby_room_state, receive_join_snapshot
 
 ROOM_CODE = "ABC234"
 TEST_ORIGIN = "http://localhost:3000"
@@ -73,44 +74,28 @@ def test_players_join_and_leave_live(app: FastAPI, client: TestClient) -> None:
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE.lower()}", headers=first_headers
     ) as first:
-        assert first.receive_json() == {
-            "type": "room_state",
-            "payload": {
-                "code": ROOM_CODE,
-                "host_sid": "sid-1",
-                "phase": "lobby",
-                "max_players": 8,
-                "settings": {
-                    "max_players": 8,
-                    "rounds": 3,
-                    "draw_time": 80,
-                },
-                "players": [_player("sid-1", "Pencil Pete")],
-                "you": "sid-1",
-            },
-        }
+        first_state = receive_join_snapshot(first)
+        assert_lobby_room_state(
+            first_state,
+            code=ROOM_CODE,
+            host_sid="sid-1",
+            players=[_player("sid-1", "Pencil Pete")],
+            you="sid-1",
+        )
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=second_headers
         ) as second:
-            assert second.receive_json() == {
-                "type": "room_state",
-                "payload": {
-                    "code": ROOM_CODE,
-                    "host_sid": "sid-1",
-                    "phase": "lobby",
-                    "max_players": 8,
-                    "settings": {
-                        "max_players": 8,
-                        "rounds": 3,
-                        "draw_time": 80,
-                    },
-                    "players": [
-                        _player("sid-1", "Pencil Pete"),
-                        _player("sid-2", "Inkwell Ivy"),
-                    ],
-                    "you": "sid-2",
-                },
-            }
+            second_state = receive_join_snapshot(second)
+            assert_lobby_room_state(
+                second_state,
+                code=ROOM_CODE,
+                host_sid="sid-1",
+                players=[
+                    _player("sid-1", "Pencil Pete"),
+                    _player("sid-2", "Inkwell Ivy"),
+                ],
+                you="sid-2",
+            )
             assert first.receive_json() == {
                 "type": "player_joined",
                 "payload": _player("sid-2", "Inkwell Ivy"),
@@ -130,11 +115,11 @@ def test_duplicate_nicknames_get_numbered_suffix(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Pencil Pete")
     ) as first:
-        first.receive_json()
+        receive_join_snapshot(first)
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Pencil Pete")
         ) as second:
-            state = second.receive_json()
+            state = receive_join_snapshot(second)
             assert state["payload"]["players"][1]["nickname"] == "Pencil Pete (2)"
             joined = first.receive_json()
             assert joined["payload"]["nickname"] == "Pencil Pete (2)"
@@ -142,7 +127,7 @@ def test_duplicate_nicknames_get_numbered_suffix(
             with client.websocket_connect(
                 f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-3", "Pencil Pete")
             ) as third:
-                third_state = third.receive_json()
+                third_state = receive_join_snapshot(third)
                 assert (
                     third_state["payload"]["players"][2]["nickname"]
                     == "Pencil Pete (3)"
@@ -159,11 +144,11 @@ def test_full_room_closes_4003_without_adding_player(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Pencil Pete")
     ) as first:
-        first.receive_json()
+        receive_join_snapshot(first)
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Inkwell Ivy")
         ) as second:
-            second.receive_json()
+            receive_join_snapshot(second)
             first.receive_json()
 
             with (
@@ -197,14 +182,14 @@ def test_host_leaving_promotes_oldest_player_and_broadcasts(
     )
     host = host_cm.__enter__()
     try:
-        host.receive_json()
+        receive_join_snapshot(host)
         second = second_cm.__enter__()
         try:
-            second.receive_json()
+            receive_join_snapshot(second)
             host.receive_json()
             third = third_cm.__enter__()
             try:
-                third.receive_json()
+                receive_join_snapshot(third)
                 host.receive_json()
                 second.receive_json()
 
@@ -242,11 +227,11 @@ def test_replacement_connection_does_not_remove_player(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=host_headers
     ) as first:
-        first.receive_json()
+        receive_join_snapshot(first)
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
         ) as second:
-            second.receive_json()
+            receive_join_snapshot(second)
             first.receive_json()
 
             with client.websocket_connect(
@@ -256,7 +241,7 @@ def test_replacement_connection_does_not_remove_player(
                     first.receive_json()
                 assert exc_info.value.code == WS_CLOSE_REPLACED
 
-                state = replacement.receive_json()
+                state = receive_join_snapshot(replacement)
                 assert state["payload"]["players"] == [
                     _player("sid-1", "Host"),
                     _player("sid-2", "Second"),
@@ -291,14 +276,14 @@ def test_empty_room_delete_timer_and_join_cancels_it(
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=headers
         ) as websocket:
-            websocket.receive_json()
+            receive_join_snapshot(websocket)
 
         # The room is empty and scheduled for deletion; join again before it fires.
         time.sleep(0.1)
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=headers
         ) as websocket:
-            websocket.receive_json()
+            receive_join_snapshot(websocket)
             time.sleep(0.35)
             assert client.portal is not None
             room = client.portal.call(short_app.state.room_store.get, ROOM_CODE)

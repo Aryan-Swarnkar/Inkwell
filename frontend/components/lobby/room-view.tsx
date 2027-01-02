@@ -1,6 +1,6 @@
 "use client";
 
-import { Card, CardContent } from "@/components/ui/card";
+import { GameScreen } from "@/components/game/game-screen";
 import { Lobby } from "@/components/lobby/lobby";
 import {
   ConnectionClosedState,
@@ -12,26 +12,20 @@ import {
 import { WS_CLOSE_CODES } from "@/lib/messages";
 import { useRoom } from "@/lib/use-room";
 
-function PhasePlaceholder() {
-  return (
-    <main className="flex flex-1 flex-col items-center justify-center px-4 py-12 sm:px-6">
-      <Card className="w-full max-w-md gap-0 rounded-lg py-0 ring-border">
-        <CardContent className="p-6">
-          <p className="text-base text-muted-foreground">Game in progress.</p>
-        </CardContent>
-      </Card>
-    </main>
-  );
-}
-
 export function RoomView({ code }: { code: string }) {
   const {
     status,
     room,
+    game,
+    chat,
+    canvas,
     closeCode,
     updateSettings,
     kickPlayer,
     startGame,
+    pickWord,
+    sendMessage,
+    sendThumbsUp,
   } = useRoom(code);
 
   if (status === "closed") {
@@ -51,8 +45,18 @@ export function RoomView({ code }: { code: string }) {
     return <ConnectingState />;
   }
 
-  if (room.phase !== "lobby") {
-    return <PhasePlaceholder />;
+  if (game.phase !== "lobby") {
+    return (
+      <GameScreen
+        room={room}
+        game={game}
+        chat={chat}
+        canvas={canvas}
+        onPickWord={pickWord}
+        onSendMessage={sendMessage}
+        onThumbsUp={sendThumbsUp}
+      />
+    );
   }
 
   return (

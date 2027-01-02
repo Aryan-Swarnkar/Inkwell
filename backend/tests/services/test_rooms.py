@@ -7,10 +7,7 @@ from app.core.auth import Identity
 from app.core.config import Settings
 from app.core.errors import RoomFullError
 from app.game.lobby import (
-    GameNotAvailableError,
     KickedFromRoomError,
-    LobbyNotHostError,
-    NotEnoughPlayersError,
 )
 from app.game.models import Player, Room
 from app.game.settings import (
@@ -219,7 +216,7 @@ async def test_kick_player_service_and_kicked_rejoin_refused(
 
 
 @pytest.mark.asyncio
-async def test_start_game_service_validates_host_count_then_refuses(
+async def test_update_settings_stays_locked_outside_lobby(
     settings: Settings,
 ) -> None:
     store = InMemoryRoomStore()
@@ -232,18 +229,37 @@ async def test_start_game_service_validates_host_count_then_refuses(
     )
     await store.create(room)
     service = RoomsService(store, settings)
+    room.phase = "choosing_word"
 
-    with pytest.raises(NotEnoughPlayersError):
-        await service.start_game(CODE, "host")
+    with pytest.raises(SettingsLockedError):
+        await service.update_settings(CODE, "host", {"rounds": 4})
 
-    room.players["guest"] = Player(
-        sid="guest",
-        nickname="Guest",
-        joined_at=base + timedelta(seconds=1),
-    )
-    with pytest.raises(LobbyNotHostError):
-        await service.start_game(CODE, "guest")
-    with pytest.raises(GameNotAvailableError):
-        await service.start_game(CODE, "host")
-    assert room.phase == "lobby"
+    room.phase = "lobby"
+    updated = await service.update_settings(CODE, "host", {"rounds": 4})
+    assert updated.rounds == 4
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_join_room_censors_nickname_before_duplicate_suffix(
+    settings: Settings,
+) -> None:
+    store = InMemoryRoomStore()
+    room = Room(code=CODE, host_sid="", created_at=datetime.now(UTC))
+    await store.create(room)
+    service = RoomsService(store, settings)
+
+    first = await service.join_room(CODE, _identity("first", "Shit Head"))
+    second = await service.join_room(CODE, _identity("second", "Shit Head"))
+
+    assert first.joined_player is not None
+    assert first.joined_player.nickname == "**** Head"
+    assert second.joined_player is not None
+    assert second.joined_player.nickname == "**** Head (2)"
+    assert room.players["first"].nickname == "**** Head"
+    assert room.players["second"].nickname == "**** Head (2)"
+
+    rejoined = await service.join_room(CODE, _identity("first", "Shit Head"))
+    assert rejoined.joined_player is None
+    assert room.players["first"].nickname == "**** Head"
     await store.close()

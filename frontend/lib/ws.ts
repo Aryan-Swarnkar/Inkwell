@@ -6,6 +6,9 @@ import {
   type ServerPayloadMap,
 } from "@/lib/messages";
 
+// Server close codes are mirrored in lib/messages.ts. In particular, close
+// code 4008 (slow_consumer) means this connection's outbound frame queue
+// overflowed or its socket stalled; the server closes only the slow client.
 const DEFAULT_WS_URL = "ws://localhost:8000";
 
 export interface RoomSocketClose {
@@ -36,8 +39,29 @@ function createHandlerMap(): HandlerMap {
     room_state: new Set(),
     player_joined: new Set(),
     player_left: new Set(),
+    player_kicked: new Set(),
     host_changed: new Set(),
     settings_updated: new Set(),
+    game_started: new Set(),
+    choose_word: new Set(),
+    turn_started: new Set(),
+    your_word: new Set(),
+    turn_ended: new Set(),
+    guess_result: new Set(),
+    player_guessed: new Set(),
+    score_update: new Set(),
+    hint_update: new Set(),
+    chat_message: new Set(),
+    system_message: new Set(),
+    muted: new Set(),
+    thumbs_update: new Set(),
+    game_ended: new Set(),
+    canvas_stroke_started: new Set(),
+    canvas_stroke_points: new Set(),
+    canvas_stroke_ended: new Set(),
+    canvas_op_applied: new Set(),
+    canvas_undone: new Set(),
+    canvas_state: new Set(),
   };
 }
 
@@ -138,6 +162,13 @@ export function connect(code: string): RoomSocket {
         }
         break;
       }
+      case "player_kicked": {
+        const payload = message.payload;
+        for (const handler of [...handlers.player_kicked]) {
+          handler(payload);
+        }
+        break;
+      }
       case "host_changed": {
         const payload = message.payload;
         for (const handler of [...handlers.host_changed]) {
@@ -148,6 +179,146 @@ export function connect(code: string): RoomSocket {
       case "settings_updated": {
         const payload = message.payload;
         for (const handler of [...handlers.settings_updated]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "game_started": {
+        const payload = message.payload;
+        for (const handler of [...handlers.game_started]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "choose_word": {
+        const payload = message.payload;
+        for (const handler of [...handlers.choose_word]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "turn_started": {
+        const payload = message.payload;
+        for (const handler of [...handlers.turn_started]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "your_word": {
+        const payload = message.payload;
+        for (const handler of [...handlers.your_word]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "turn_ended": {
+        const payload = message.payload;
+        for (const handler of [...handlers.turn_ended]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "guess_result": {
+        const payload = message.payload;
+        for (const handler of [...handlers.guess_result]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "player_guessed": {
+        const payload = message.payload;
+        for (const handler of [...handlers.player_guessed]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "score_update": {
+        const payload = message.payload;
+        for (const handler of [...handlers.score_update]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "hint_update": {
+        const payload = message.payload;
+        for (const handler of [...handlers.hint_update]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "chat_message": {
+        const payload = message.payload;
+        for (const handler of [...handlers.chat_message]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "system_message": {
+        const payload = message.payload;
+        for (const handler of [...handlers.system_message]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "muted": {
+        const payload = message.payload;
+        for (const handler of [...handlers.muted]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "thumbs_update": {
+        const payload = message.payload;
+        for (const handler of [...handlers.thumbs_update]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "game_ended": {
+        const payload = message.payload;
+        for (const handler of [...handlers.game_ended]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "canvas_stroke_started": {
+        const payload = message.payload;
+        for (const handler of [...handlers.canvas_stroke_started]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "canvas_stroke_points": {
+        const payload = message.payload;
+        for (const handler of [...handlers.canvas_stroke_points]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "canvas_stroke_ended": {
+        const payload = message.payload;
+        for (const handler of [...handlers.canvas_stroke_ended]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "canvas_op_applied": {
+        const payload = message.payload;
+        for (const handler of [...handlers.canvas_op_applied]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "canvas_undone": {
+        const payload = message.payload;
+        for (const handler of [...handlers.canvas_undone]) {
+          handler(payload);
+        }
+        break;
+      }
+      case "canvas_state": {
+        const payload = message.payload;
+        for (const handler of [...handlers.canvas_state]) {
           handler(payload);
         }
         break;

@@ -11,6 +11,7 @@ from app.game.models import Room
 from app.game.settings import RoomSettings
 from app.ws.close_codes import WS_CLOSE_ROOM_FULL
 from tests.conftest import TEST_SESSION_SECRET
+from tests.ws.helpers import receive_join_snapshot
 
 ROOM_CODE = "ABC234"
 TEST_ORIGIN = "http://localhost:3000"
@@ -56,12 +57,18 @@ def _get_room(client: TestClient, app: FastAPI) -> Room:
 
 
 def _settings(
-    max_players: int = 8, rounds: int = 3, draw_time: int = 80
-) -> dict[str, int]:
+    max_players: int = 8,
+    rounds: int = 3,
+    draw_time: int = 80,
+    custom_words: list[str] | None = None,
+    custom_only: bool = False,
+) -> dict[str, Any]:
     return {
         "max_players": max_players,
         "rounds": rounds,
         "draw_time": draw_time,
+        "custom_words": custom_words or [],
+        "custom_only": custom_only,
     }
 
 
@@ -77,7 +84,7 @@ def test_host_updates_settings_and_broadcast_reaches_everyone(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        state = host.receive_json()
+        state = receive_join_snapshot(host)
         assert state["type"] == "room_state"
         assert state["payload"]["max_players"] == 8
         assert state["payload"]["settings"] == _settings()
@@ -85,7 +92,7 @@ def test_host_updates_settings_and_broadcast_reaches_everyone(
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
         ) as second:
-            second_state = second.receive_json()
+            second_state = receive_join_snapshot(second)
             assert second_state["type"] == "room_state"
             assert second_state["payload"]["settings"] == _settings()
             assert host.receive_json()["type"] == "player_joined"
@@ -125,11 +132,11 @@ def test_non_host_update_gets_not_host_and_nothing_changes(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        host.receive_json()
+        receive_join_snapshot(host)
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
         ) as second:
-            second.receive_json()
+            receive_join_snapshot(second)
             assert host.receive_json()["type"] == "player_joined"
 
             _send_update(second, {"max_players": 5})
@@ -181,11 +188,11 @@ def test_invalid_settings_return_error_only_to_sender(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        host.receive_json()
+        receive_join_snapshot(host)
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
         ) as second:
-            second.receive_json()
+            receive_join_snapshot(second)
             assert host.receive_json()["type"] == "player_joined"
 
             _send_update(host, payload)
@@ -212,7 +219,7 @@ def test_empty_update_payload_returns_invalid_settings(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        host.receive_json()
+        receive_join_snapshot(host)
         _send_update(host, {})
 
         error = host.receive_json()
@@ -230,7 +237,7 @@ def test_max_players_below_current_count_is_rejected(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        host.receive_json()
+        receive_join_snapshot(host)
         with (
             client.websocket_connect(
                 f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
@@ -239,9 +246,9 @@ def test_max_players_below_current_count_is_rejected(
                 f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-3", "Third")
             ) as third,
         ):
-            second.receive_json()
+            receive_join_snapshot(second)
             host.receive_json()
-            third.receive_json()
+            receive_join_snapshot(third)
             host.receive_json()
             second.receive_json()
 
@@ -270,7 +277,7 @@ def test_update_settings_is_locked_outside_lobby(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        host.receive_json()
+        receive_join_snapshot(host)
         room = _get_room(client, app)
         room.phase = "drawing"
 
@@ -290,7 +297,7 @@ def test_new_player_gets_current_settings_and_new_limit_is_enforced(
     with client.websocket_connect(
         f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
     ) as host:
-        host.receive_json()
+        receive_join_snapshot(host)
         _send_update(host, {"max_players": 2, "rounds": 4, "draw_time": 60})
         assert host.receive_json() == {
             "type": "settings_updated",
@@ -300,7 +307,7 @@ def test_new_player_gets_current_settings_and_new_limit_is_enforced(
         with client.websocket_connect(
             f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
         ) as second:
-            state = second.receive_json()
+            state = receive_join_snapshot(second)
             assert state["type"] == "room_state"
             assert state["payload"]["max_players"] == 2
             assert state["payload"]["settings"] == _settings(
@@ -317,3 +324,143 @@ def test_new_player_gets_current_settings_and_new_limit_is_enforced(
                 third.receive_json()
             assert exc_info.value.code == WS_CLOSE_ROOM_FULL
             assert list(_get_room(client, app).players) == ["sid-1", "sid-2"]
+
+
+def test_custom_words_round_trip_through_lobby_and_are_read_only_for_others(
+    app: FastAPI, client: TestClient
+) -> None:
+    _insert_room(client, app)
+
+    with client.websocket_connect(
+        f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
+    ) as host:
+        receive_join_snapshot(host)
+        with client.websocket_connect(
+            f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
+        ) as second:
+            receive_join_snapshot(second)
+            assert host.receive_json()["type"] == "player_joined"
+
+            _send_update(
+                host,
+                {
+                    "custom_words": [
+                        "  Ice   Cream ",
+                        "Robot",
+                        "robot",
+                        "Dragon",
+                    ],
+                    "custom_only": True,
+                },
+            )
+
+            expected_settings = _settings(
+                custom_words=["ice cream", "robot", "dragon"],
+                custom_only=True,
+            )
+            expected = {
+                "type": "settings_updated",
+                "payload": expected_settings,
+            }
+            assert host.receive_json() == expected
+            assert second.receive_json() == expected
+            assert _get_room(client, app).settings == RoomSettings(
+                custom_words=["ice cream", "robot", "dragon"],
+                custom_only=True,
+            )
+
+            _send_update(
+                second,
+                {"custom_words": ["apple", "banana", "cherry"]},
+            )
+            error = second.receive_json()
+            assert error["type"] == "error"
+            assert error["payload"]["code"] == "not_host"
+
+            with client.websocket_connect(
+                f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-3", "Third")
+            ) as third:
+                third_state = receive_join_snapshot(third)
+                assert third_state["type"] == "room_state"
+                assert third_state["payload"]["settings"] == expected_settings
+                assert host.receive_json()["type"] == "player_joined"
+                assert second.receive_json()["type"] == "player_joined"
+
+
+@pytest.mark.parametrize(
+    ("payload", "code"),
+    [
+        ({"custom_only": True}, "custom_words_too_few"),
+        (
+            {"custom_words": ["apple"], "custom_only": True},
+            "custom_words_too_few",
+        ),
+        (
+            {"custom_words": ["apple", "banana"], "custom_only": True},
+            "custom_words_too_few",
+        ),
+        (
+            {"custom_words": ["apple", "bad!"]},
+            "invalid_custom_words",
+        ),
+        ({"custom_words": ["x"]}, "invalid_custom_words"),
+        ({"custom_words": "apple,banana"}, "invalid_custom_words"),
+        ({"custom_only": "yes"}, "invalid_settings"),
+    ],
+)
+def test_invalid_custom_word_updates_return_error_only_to_sender(
+    app: FastAPI,
+    client: TestClient,
+    payload: dict[str, Any],
+    code: str,
+) -> None:
+    _insert_room(client, app)
+
+    with client.websocket_connect(
+        f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
+    ) as host:
+        receive_join_snapshot(host)
+        with client.websocket_connect(
+            f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-2", "Second")
+        ) as second:
+            receive_join_snapshot(second)
+            assert host.receive_json()["type"] == "player_joined"
+
+            _send_update(host, payload)
+
+            error = host.receive_json()
+            assert error["type"] == "error"
+            assert error["payload"]["code"] == code
+            assert error["payload"]["message"]
+            assert _get_room(client, app).settings == RoomSettings()
+
+            _send_update(host, {"custom_words": ["apple", "banana", "cherry"]})
+            expected = {
+                "type": "settings_updated",
+                "payload": _settings(custom_words=["apple", "banana", "cherry"]),
+            }
+            assert host.receive_json() == expected
+            assert second.receive_json() == expected
+
+
+def test_custom_words_update_is_locked_outside_lobby(
+    app: FastAPI, client: TestClient
+) -> None:
+    _insert_room(client, app)
+
+    with client.websocket_connect(
+        f"/ws/rooms/{ROOM_CODE}", headers=_headers("sid-1", "Host")
+    ) as host:
+        receive_join_snapshot(host)
+        room = _get_room(client, app)
+        room.phase = "drawing"
+
+        _send_update(
+            host,
+            {"custom_words": ["apple", "banana", "cherry"], "custom_only": True},
+        )
+
+        error = host.receive_json()
+        assert error["type"] == "error"
+        assert error["payload"]["code"] == "settings_locked"
+        assert _get_room(client, app).settings == RoomSettings()
